@@ -1,11 +1,9 @@
 module;
 
 #include "uwb/UWB_common.hpp"
-#include <env/anchorconfig.hpp>
-#include <env/tagconfig.hpp>
-#include "esp_system.h"
-#include "esp_log.h"
-#include "esp_mac.h"
+#include "env/anchorconfig.hpp"
+#include "env/tagconfig.hpp"
+#include <WiFi.h>
 
 export module sstwr_initiator_uwbsync;
 
@@ -35,7 +33,7 @@ export struct TagState
 };
 
 constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
-    {0xEDA70CC27E5, 0xB1},
+    {0xCCDCC5D8CBB0, 0xA1},
     {42, 0xB2},
     {100, 0xA1},
     {256, 0xA2},
@@ -93,15 +91,12 @@ public:
             for(int j = 0; j < DISTBUFSIZE; j++)
             distances[i].distances[j] = -10.0;
         }
+        
     
-        // UWB_Common::config.address = *idmap.find(get_esp32_mac());
+        
     
-        uint32_t mySlot = ANCHOR_ID - 1;
-        mySlotOffsetMS = mySlot * config.slotOffsetMS;
         target_tag_ix = 0;
         workingReceive = false;
-        txmsg.sender = UWB_Common::config.address; // set sender
-        tx_marker_msg[0] = UWB_Common::config.address;
     }
 
     void setup()
@@ -116,6 +111,20 @@ public:
         unsigned int rx_timeout = 7000;
         dwt_write32bitreg(RX_FWTO_ID, rx_timeout);
         txmsg.msgtype = AnchorRange;
+
+        WiFi.mode(WIFI_MODE_STA);
+        uint64_t wifimac = ESP.getEfuseMac();
+        Serial.print("ESP32 MAC Address: ");
+        Serial.println(wifimac, HEX);
+
+        UWB_Common::config.address = *idmap.find(wifimac);
+        Serial.print("set uwb address: ");
+        Serial.println(UWB_Common::config.address);
+        
+        uint32_t mySlot = (UWB_Common::config.address - 0xA0) - 1;
+        mySlotOffsetMS = mySlot * anchorConfig.slotOffsetMS;
+        txmsg.sender = UWB_Common::config.address; // set sender
+        tx_marker_msg[0] = UWB_Common::config.address;
 
         // only disable RX led (green)
         // dwt_write32bitreg(GPIO_MODE_ID, (0b001 << 18) | (0b001 << 15) | (0b001 << 12) | (0b001 << 9) | (0b000 << 6) | (0b001 << 3) | (0b001 << 0));

@@ -38,8 +38,6 @@ void arduino_setup() {
 
   uwb_responder.setup();
 
-  getDeviceAddress();
-
   Serial.println("entering loop");
 }
 

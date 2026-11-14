@@ -21,6 +21,8 @@
 #include <nrf.h>
 #include <Arduino.h>
 
+import static_map;
+
 uint64_t getDeviceAddress() {
     uint64_t address = NRF_FICR->DEVICEADDR[0];
 
@@ -98,7 +100,7 @@ public:
         config.address = *idmap.find(getDeviceAddress());
         txmsg.sender = config.address;
         Serial.print("set address to ");
-        Serial.println(txmsg.sender);
+        Serial.println(txmsg.sender, HEX);
 
     }
 

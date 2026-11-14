@@ -102,6 +102,7 @@ def module_command(source, target, command_env):
         command_env.subst("$CXX"),
         "-std=gnu++23",
         "-fmodules-ts",
+        "-g0",
         *module_flags,
         *flatten(command_env.get("CXXFLAGS", [])),
         *define_flags(),
@@ -131,7 +132,7 @@ def resolve_path(path):
 
 IMPORT_RE = re.compile(r"(?:export\s+)?import\s+([A-Za-z0-9_.:]+)\s*;")
 EXPORT_RE = re.compile(r"export\s+module\s+([A-Za-z0-9_.:]+)\s*;")
-INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
+INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]')
 
 
 def scan_module(path):

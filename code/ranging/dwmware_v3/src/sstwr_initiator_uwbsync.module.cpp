@@ -1,8 +1,11 @@
 module;
 
-#include <uwb/UWB_common.hpp>
+#include "uwb/UWB_common.hpp"
 #include <env/anchorconfig.hpp>
 #include <env/tagconfig.hpp>
+#include "esp_system.h"
+#include "esp_log.h"
+#include "esp_mac.h"
 
 export module sstwr_initiator_uwbsync;
 
@@ -18,6 +21,8 @@ export module sstwr_initiator_uwbsync;
 
 #define DISTBUFSIZE 5
 
+import static_map;
+
 export inline constexpr size_t tag_count = N_TAGS;
 
 //test
@@ -28,6 +33,16 @@ export struct TagState
     bool consumed = true;
     uint8_t size = 0;
 };
+
+constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
+    {0xEDA70CC27E5, 0xB1},
+    {42, 0xB2},
+    {100, 0xA1},
+    {256, 0xA2},
+    {999, 0xA3}
+};
+
+inline constexpr auto idmap = ct::make_static_map(entries);
 
 /* Frames used in the ranging process. See NOTE 3 below. */
 // layout: sender, receiver, message code, seq number 2 bytes, UWB sys timestamp 4 bytes.
@@ -42,6 +57,7 @@ TagPacket* rxmsg;
 
 uint16_t primes[20] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29,
                        31, 37, 41, 43, 47, 53, 59, 61, 67, 71};
+
 
 uint8_t expected_sender = 0x0;
 export class SSTWR_Initiator : UWB_Common
@@ -68,21 +84,24 @@ public:
     uint32_t lastloop = millis();
     uint32_t failedTXs = 0;
 
-    SSTWR_Initiator(uint8_t address, Config config, uint32_t mySlot) : anchorConfig(config)
+    SSTWR_Initiator(Config config) : anchorConfig(config)
     {
-        UWB_Common::config = {standard_dwconfig, address, true};
-        mySlotOffsetMS = mySlot * config.slotOffsetMS;
-        target_tag_ix = 0;
-        workingReceive = false;
-
+        UWB_Common::config = {standard_dwconfig, true};
+        
         for (int i = 0; i < N_TAGS; i++)
         {
             for(int j = 0; j < DISTBUFSIZE; j++)
-                distances[i].distances[j] = -10.0;
+            distances[i].distances[j] = -10.0;
         }
-
-        txmsg.sender = address; // set sender
-        tx_marker_msg[0] = address;
+    
+        // UWB_Common::config.address = *idmap.find(get_esp32_mac());
+    
+        uint32_t mySlot = ANCHOR_ID - 1;
+        mySlotOffsetMS = mySlot * config.slotOffsetMS;
+        target_tag_ix = 0;
+        workingReceive = false;
+        txmsg.sender = UWB_Common::config.address; // set sender
+        tx_marker_msg[0] = UWB_Common::config.address;
     }
 
     void setup()
@@ -294,7 +313,7 @@ public:
                 if(ts_sync_base < 5000 * MS_TO_DWT_TIME){
                     Serial.print(" oldbase ");
                     Serial.print(ts_sync_base / MS_TO_DWT_TIME);
-                    ts_sync_base = 10000 * MS_TO_DWT_TIME;
+                    ts_sync_base = (uint64_t)10000 * MS_TO_DWT_TIME;
                 }
                 Serial.print(" base ");
                 Serial.print(ts_sync_base / MS_TO_DWT_TIME);

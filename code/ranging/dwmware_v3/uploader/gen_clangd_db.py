@@ -10,7 +10,7 @@ PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 IMPORT_RE = re.compile(r"(?:export\s+)?import\s+([A-Za-z0-9_.:]+)\s*;")
 EXPORT_RE = re.compile(r"export\s+module\s+([A-Za-z0-9_.:]+)\s*;")
-INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
+INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]')
 
 GCC_ONLY_FLAGS = {
     "-fmodules-ts",
@@ -28,6 +28,15 @@ GCC_ONLY_PREFIXES = ("--param=",)
 
 CLANGD_MODULE_DIR = os.path.join(".clangd-db", "modules")
 CLANGD_TARGET = "thumbv7em-none-eabihf"
+
+
+def clangd_target_for_compiler(compiler):
+    base = os.path.basename(compiler or "")
+    if "arm-none-eabi" in base:
+        return CLANGD_TARGET
+    # For ESP32/xtensa and other targets, host clangd/clang++ cannot generally
+    # precompile or consume PCMs with a forced ARM target; avoid guessing.
+    return None
 
 
 def read_text(path):
@@ -208,20 +217,28 @@ def toolchain_isystem_flags(compiler):
         candidates.append(os.path.join(root, "arm-none-eabi", "include"))
         candidates.append(os.path.join(root, "arm-none-eabi", "include", "newlib-nano"))
 
-    # xtensa-esp32-elf-gcc (ESP32 Arduino) layout
+    # xtensa-esp32-elf-gcc (ESP32 Arduino) layout. Espressif toolchains are
+    # often named xtensa-esp32-elf-g++ but use xtensa-esp-elf target dirs.
     m = re.search(r"xtensa-.*-elf[^/]*$", os.path.basename(compiler))
     if m and not candidates:
         target = re.sub(r"-g(\+\+|cc)$", "", os.path.basename(compiler))
-        cxx_base = os.path.join(root, target, "include", "c++")
-        gcc_base = os.path.join(root, "lib", "gcc", target)
-        for ver_dir in sorted(glob(os.path.join(cxx_base, "*"))):
-            ver = os.path.basename(ver_dir)
-            candidates.append(ver_dir)
-            candidates.append(os.path.join(ver_dir, target))
-            candidates.append(os.path.join(ver_dir, "backward"))
-            candidates.append(os.path.join(gcc_base, ver, "include"))
-            candidates.append(os.path.join(gcc_base, ver, "include-fixed"))
-        candidates.append(os.path.join(root, target, "include"))
+        target_dirs = [target]
+        if target != "xtensa-esp-elf":
+            target_dirs.append("xtensa-esp-elf")
+        for tdir in target_dirs:
+            cxx_base = os.path.join(root, tdir, "include", "c++")
+            gcc_base = os.path.join(root, "lib", "gcc", tdir)
+            for ver_dir in sorted(glob(os.path.join(cxx_base, "*"))):
+                ver = os.path.basename(ver_dir)
+                candidates.append(ver_dir)
+                candidates.append(os.path.join(ver_dir, target))
+                candidates.append(os.path.join(ver_dir, tdir))
+                candidates.append(os.path.join(ver_dir, "backward"))
+                candidates.append(os.path.join(gcc_base, ver, "include"))
+                candidates.append(os.path.join(gcc_base, ver, "include-fixed"))
+            # Target libc/newlib/sysroot headers (e.g. machine/endian.h)
+            candidates.append(os.path.join(root, tdir, "include"))
+            candidates.append(os.path.join(root, tdir, "include", "newlib-nano"))
 
     seen = set()
     for path in candidates:
@@ -260,8 +277,25 @@ def sanitize_argv(argv):
         out.insert(1 if out else 0, "-std=gnu++23")
     # Add toolchain stdlib headers so clangd can resolve <atomic>, <cstdint>, etc.
     if argv and is_cxx:
-        extra = toolchain_isystem_flags(argv[0])
+        compiler = argv[0]
+        extra = toolchain_isystem_flags(compiler)
         existing = set(out)
+        # clangd's driver emulation for xtensa GCC cross-compilers may not
+        # predefine Xtensa target macros, which makes ESP-IDF headers take the
+        # wrong (e.g. RISC-V) architecture branches.
+        comp_base = os.path.basename(compiler or "")
+        if "xtensa" in comp_base:
+            xtensa_defs = ["-D__XTENSA__", "-D__XTENSA_EL__", "-D__xtensa__", "-D__XTENSA_WINDOWED_ABI__"]
+            for d in xtensa_defs:
+                if d not in existing:
+                    out.insert(1, d)
+            # ESP-IDF/lwIP headers may typedef ssize_t as int when SSIZE_MAX is
+            # not visible, conflicting with newlib's ssize_t (_ssize_t/long)
+            # under clangd parsing. Ensure lwIP sees SSIZE_MAX and uses the
+            # system-provided type.
+            if not any(a == "-DSSIZE_MAX" or a.startswith("-DSSIZE_MAX=") for a in out):
+                out.insert(1, "-DSSIZE_MAX=0x7fffffff")
+            existing = set(out)
         if extra:
             filtered = []
             j = 0
@@ -285,8 +319,9 @@ def ensure_arg_pair(argv, flag, value):
 
 def add_clangd_module_flags(argv, module_dir_abs, module_name=None, pcm_path=None):
     out = list(argv)
-    if "--target" not in " ".join(out):
-        out.insert(1 if out else 0, "--target=" + CLANGD_TARGET)
+    target = clangd_target_for_compiler(out[0] if out else "")
+    if target and "--target" not in " ".join(out) and not any(a.startswith("--target=") for a in out):
+        out.insert(1 if out else 0, "--target=" + target)
     has_prebuilt = any(a == "-fprebuilt-module-path" or a.startswith("-fprebuilt-module-path=") for a in out)
     if not has_prebuilt:
         out[1:1] = ["-fprebuilt-module-path=" + module_dir_abs]
@@ -401,9 +436,13 @@ def clang_precompile_command(template_command, module_name, source_path, pcm_pat
         argv = template_command.split()
     argv = sanitize_argv(argv)
     src = os.path.normpath(source_path)
+    orig_compiler = argv[0] if argv else "clang++"
     argv[0] = "clang++"
 
-    new_argv = [argv[0], "--target=" + CLANGD_TARGET, "-x", "c++-module", "--precompile", "-o", pcm_path]
+    new_argv = [argv[0], "-x", "c++-module", "--precompile", "-o", pcm_path]
+    target = clangd_target_for_compiler(orig_compiler)
+    if target:
+        new_argv.insert(1, "--target=" + target)
     i = 1
     while i < len(argv):
         a = argv[i]
@@ -459,10 +498,9 @@ def build_clangd_module_pcms(template_command, discovered, order):
             continue
         if proc.returncode == 0 and os.path.isfile(pcm_paths[name]):
             built.append(name)
-        else:
-            # keep best-effort: report concise failure
-            tail = "\n".join((proc.stderr or "").splitlines()[-12:])
-            print("Warning: clangd module precompile failed for {} (rc={}):\n{}".format(name, proc.returncode, tail))
+        # Best-effort: if precompilation fails (e.g. embedded/cross-toolchain
+        # module units not parseable by host clang++), skip that PCM silently so
+        # clangd DB generation can still complete without spurious errors.
     return built, pcm_paths, module_dir_abs
 
 

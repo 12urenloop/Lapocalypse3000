@@ -8,7 +8,8 @@ export module anchorfirmware;
 
 import serial_commands;
 import sstwr_initiator_uwbsync;
-import espnow_reporter;
+
+#include "espnow_reporter.hpp"
 
 #define USEWIFI true
 #define UWB_DEBUG true
@@ -24,7 +25,7 @@ SSTWR_Initiator::Config anchorconfig = {
     };
 
 SSTWR_Initiator UWBInitiator = 
-    SSTWR_Initiator(0x0 + ANCHOR_ID, anchorconfig, ANCHOR_ID - 1);
+    SSTWR_Initiator(anchorconfig);
 
 
 export void anchor_setup()

@@ -34,10 +34,10 @@ export struct TagState
 
 constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
     {0xCCDCC5D8CBB0, 0xA1},
-    {42, 0xB2},
-    {100, 0xA1},
-    {256, 0xA2},
-    {999, 0xA3}
+    {0x4879C7D8CBB0, 0xA2},
+    {0xF404916CDDA0, 0xA3},
+    {256, 0xA4},
+    {999, 0xA5}
 };
 
 inline constexpr auto idmap = ct::make_static_map(entries);
@@ -114,12 +114,17 @@ public:
 
         WiFi.mode(WIFI_MODE_STA);
         uint64_t wifimac = ESP.getEfuseMac();
-        Serial.print("ESP32 MAC Address: ");
-        Serial.println(wifimac, HEX);
 
-        UWB_Common::config.address = *idmap.find(wifimac);
+        auto addresslookup = idmap.find(wifimac);
+        if(addresslookup == nullptr){
+            Serial.println("could not find address for MAC ");
+            Serial.println(wifimac, HEX);
+            delay(10000);
+            //this just crashes the firmware for now
+        }
+        UWB_Common::config.address = *addresslookup;
         Serial.print("set uwb address: ");
-        Serial.println(UWB_Common::config.address);
+        Serial.println(UWB_Common::config.address, HEX);
         
         uint32_t mySlot = (UWB_Common::config.address - 0xA0) - 1;
         mySlotOffsetMS = mySlot * anchorConfig.slotOffsetMS;

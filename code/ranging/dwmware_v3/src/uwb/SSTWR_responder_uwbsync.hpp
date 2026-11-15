@@ -97,7 +97,14 @@ public:
 
         txmsg.msgtype = TagRangeResp;
 
-        config.address = *idmap.find(getDeviceAddress());
+        auto addresslookup = idmap.find(getDeviceAddress());
+        if(addresslookup == nullptr){
+            Serial.println("could not find address for MAC ");
+            Serial.println(wifimac, HEX);
+            delay(10000);
+            //this just crashes the firmware for now
+        }
+        config.address = *addresslookup;
         txmsg.sender = config.address;
         Serial.print("set address to ");
         Serial.println(txmsg.sender, HEX);

@@ -97,7 +97,7 @@ export void anchor_loop()
     if (ms - lastreport >= 175)
     {
         delay(ANCHOR_ID);
-        sendData(UWBInitiator.tagIDs, UWBInitiator.distances);
+        sendData(UWBInitiator.tagIDs, UWBInitiator.distances, UWBInitiator.getAddress() - 0xA0);
         Serial.print("loopms = ");
         Serial.println(millis() - lastreport);
         lastreport = millis();

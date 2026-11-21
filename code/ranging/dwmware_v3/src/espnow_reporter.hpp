@@ -76,9 +76,9 @@ inline void setup_espnow()
 
 inline Packet packet;
 
-inline void sendData(byte *anchorIds, TagState *distances)
+inline void sendData(byte *anchorIds, TagState *distances, uint8_t anchor_id)
 {
-    packet.header.source = ANCHOR_ID;
+    packet.header.source = anchor_id;
     packet.header.destination = 0xFF;
 
     int packetind = 0;

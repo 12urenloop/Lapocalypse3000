@@ -51,10 +51,8 @@ uint64_t getDeviceAddress() {
 
 constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
     {0xEDA70CC27E5, 0xB1},
-    {42, 0xB2},
+    {0x45D43AA59735, 0xB2},
     {100, 0xA1},
-    {256, 0xA2},
-    {999, 0xA3}
 };
 
 inline constexpr auto idmap = ct::make_static_map(entries);
@@ -100,7 +98,7 @@ public:
         auto addresslookup = idmap.find(getDeviceAddress());
         if(addresslookup == nullptr){
             Serial.println("could not find address for MAC ");
-            Serial.println(wifimac, HEX);
+            // Serial.println(getDeviceAddress(), HEX);
             delay(10000);
             //this just crashes the firmware for now
         }

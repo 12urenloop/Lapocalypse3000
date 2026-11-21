@@ -135,6 +135,10 @@ public:
         // dwt_write32bitreg(GPIO_MODE_ID, (0b001 << 18) | (0b001 << 15) | (0b001 << 12) | (0b001 << 9) | (0b000 << 6) | (0b001 << 3) | (0b001 << 0));
     }
 
+    uint8_t getAddress(){
+        return UWB_Common::config.address;
+    }
+
     uint32_t lastms = 0;
 
     void slotted_loop()

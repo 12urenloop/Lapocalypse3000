@@ -3,11 +3,14 @@ envs:
   beneden:
     anchors:
       '1':
-        x: 0.0
-        y: 0.0
+        x: 1.4
+        y: -5.2
       '2':
-        x: -1.75
-        y: 0.0
+        x: -2.7
+        y: -0.4
+      '3':
+        x: -2.2
+        y: -5.1
     recording_name: gras1
     video_path: ./assets/gras1.mp4
     video_position:

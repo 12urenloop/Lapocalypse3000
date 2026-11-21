@@ -1,0 +1,9 @@
+# Rust build artifacts
+/target/
+
+# Local capture / debug artifacts
+Screenshot*.png
+*.log
+
+# Editor / OS files
+.DS_Store

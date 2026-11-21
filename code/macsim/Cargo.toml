@@ -1,0 +1,10 @@
+[package]
+name = "macsim"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevy = { version = "0.19", default-features = false, features = ["bevy_winit", "bevy_render", "bevy_core_pipeline", "bevy_sprite", "bevy_sprite_render", "bevy_gizmos", "bevy_gizmos_render", "x11"] }
+bevy_egui = { version = "0.42", default-features = false, features = ["render", "default_fonts"] }
+fastrand = "2.5"
+rand = "0.9"

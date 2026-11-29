@@ -39,6 +39,7 @@ constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
     {0x8FFDB7EDC0C, 0xA4},
     {0xD474BA6D9FE8, 0xA5},
     {0xC8ACD6513E38, 0xA6}
+    {0x94F9D3A172E0, 0xA7},
 };
 
 inline constexpr auto idmap = ct::make_static_map(entries);
@@ -118,12 +119,12 @@ public:
 
         auto addresslookup = idmap.find(wifimac);
         if(addresslookup == nullptr){
-            Serial.println("could not find address for MAC ");
-            Serial.println(wifimac, HEX);
-            delay(10000);
-            //this just crashes the firmware for now
+            Serial.print("could not find address for MAC ");
+            Serial.println((unsigned long long)wifimac, HEX);
+            UWB_Common::config.address = 0xA0 + ANCHOR_ID;
+        }else{
+            UWB_Common::config.address = *addresslookup;
         }
-        UWB_Common::config.address = *addresslookup;
         Serial.print("set uwb address: ");
         Serial.println(UWB_Common::config.address, HEX);
         

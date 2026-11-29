@@ -27,6 +27,10 @@ const uint8_t PIN_SS = 4;   // spi select
 const uint8_t PIN_RST = 14; // reset pin
 const uint8_t PIN_IRQ = 12; // irq pin
 const uint8_t PIN_SS = 5; // spi select pin
+#elif BOARD==S3UNO
+const uint8_t PIN_RST = 14; // reset pin
+const uint8_t PIN_IRQ = 21; // irq pin
+const uint8_t PIN_SS = 10; // spi select pin
 #elif BOARD==NRF_FEATHER
 const uint8_t PIN_RST = A2; // reset pin
 const uint8_t PIN_IRQ = 16; // irq pin
@@ -88,8 +92,12 @@ extern dwt_txconfig_t txconfig_options;
 #define RX_BUF_LEN 32
 uint8_t rx_buffer[RX_BUF_LEN];
 
-/* Default communication configuration. We use default non-STS DW mode. */
-const dwt_config_t standard_dwconfig = {
+/* Default communication configuration. We use default non-STS DW mode.
+ * `inline` gives this external linkage: a plain namespace-scope `const` would
+ * be TU-local, and the implicit constexpr UWB_Common constructor that copies
+ * it into the public `config` member would then expose a TU-local entity
+ * (a hard error under C++20+ modules / -fmodules-ts). */
+inline const dwt_config_t standard_dwconfig = {
         5,               /* Channel number. */
         DWT_PLEN_1024,    /* Preamble length. Used in TX only. */
         DWT_PAC16,        /* Preamble acquisition chunk size. Used in RX only. */
@@ -207,9 +215,16 @@ class UWB_Common{
         dwt_setrxantennadelay(RX_ANT_DLY);
         dwt_settxantennadelay(TX_ANT_DLY);
 
-        /* Next can enable TX/RX states output on GPIOs 5 and 6 to help debug, and also TX/RX LEDs
-        * Note, in real low power applications the LEDs should not be used. */
+        /* Enable TX/RX state GPIOs for debug/oscilloscope.
+         * On most boards GPIO4/5/6 drive external PA/LNA/TX-RX (DWT_LNA_ENABLE|DWT_PA_ENABLE).
+         * S3UNO's DWM3000 is strapped for SPI mode 3 via GPIO5(SPIPOL)/GPIO6(SPIPHA) and has no
+         * OTP SR 0x60 SPI-mode lock, so reconfiguring GPIO5/6 as EXTTXE/EXTRXE breaks SPI.
+         * Use DWT_TXRX_EN instead: GPIO0=TX state, GPIO1=RX state, no strap-pin conflict. */
+#if BOARD == S3UNO
+        dwt_setlnapamode(DWT_TXRX_EN);
+#else
         dwt_setlnapamode(DWT_LNA_ENABLE | DWT_PA_ENABLE);
+#endif
         
 
         dwt_write32bitreg(TX_POWER_ID, 0xFFFFFFEF);

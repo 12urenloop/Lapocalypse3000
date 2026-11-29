@@ -4,6 +4,7 @@
 #define WEMOSUNO 2
 #define NRF_FEATHER 3
 #define DWM3001C 4
+#define S3UNO 5
 
 #ifndef BOARD
 #define BOARD UPESY

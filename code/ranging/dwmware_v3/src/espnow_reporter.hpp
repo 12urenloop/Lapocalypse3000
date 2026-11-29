@@ -59,7 +59,7 @@ inline void setup_espnow()
 
     if (esp_now_init() != ESP_OK)
     {
-        ESP.restart();
+        esp_restart();
     }
 
     esp_now_peer_info_t peer{};

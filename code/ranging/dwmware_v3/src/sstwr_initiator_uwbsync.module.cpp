@@ -36,8 +36,9 @@ constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
     {0xCCDCC5D8CBB0, 0xA1},
     {0x4879C7D8CBB0, 0xA2},
     {0xF404916CDDA0, 0xA3},
-    {256, 0xA4},
-    {999, 0xA5}
+    {0x8FFDB7EDC0C, 0xA4},
+    {0xD474BA6D9FE8, 0xA5},
+    {0xC8ACD6513E38, 0xA6}
 };
 
 inline constexpr auto idmap = ct::make_static_map(entries);

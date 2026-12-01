@@ -4,6 +4,7 @@
 // #include <Dw3000/src/dw3000.h>
 #include <boards.hpp>
 #include <Arduino.h>
+#include "types/taginfo.hpp"
 // #if BOARD==DWM3001C
 // #define Serial Serial1
 // #endif
@@ -13,7 +14,6 @@
 
 #define MS_TO_DWT_TIME 249601 //249 600.639
 
-#define N_TAGS 2
 #define ANCHORBROADCAST 0xFF // broadcast address
 
 

@@ -1,0 +1,28 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "clangd: Sync DB for active PlatformIO env",
+            "type": "shell",
+            "command": "pio run -e ${input:pioEnv} -t idedata && python3 uploader/gen_clangd_db.py --env ${input:pioEnv}",
+            "problemMatcher": [],
+            "group": "build"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "pioEnv",
+            "type": "pickString",
+            "description": "PlatformIO environment to configure clangd for",
+            "options": [
+                "s3anchor01",
+                "wemosanchor01",
+                "wemostag01",
+                "nrftag1",
+                "nrftag2dwm3001c",
+                "serialrelay"
+            ],
+            "default": "s3anchor01"
+        }
+    ]
+}

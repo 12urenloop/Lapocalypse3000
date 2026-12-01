@@ -1,5 +1,6 @@
 #pragma once
 
+#include "types/taginfo.hpp"
 #include <WiFi.h>
 #include <esp_now.h>
 #include <types/taginfo.hpp>
@@ -44,7 +45,7 @@ struct __attribute__((packed)) TagMsg
 struct __attribute__((packed)) Packet
 {
     PacketHeader header;
-    TagMsg tagmsgs[tag_count];
+    TagMsg tagmsgs[N_TAGS];
 };
 
 inline void anchorOnReceive(const esp_now_recv_info_t *info, const uint8_t *data, int len)
@@ -82,7 +83,7 @@ inline void sendData(byte *anchorIds, TagState *distances, uint8_t anchor_id)
     packet.header.destination = 0xFF;
 
     int packetind = 0;
-    for (int i = 0; i < tag_count; i++)
+    for (int i = 0; i < N_TAGS; i++)
     {
         if (distances[i].size <= 0)
             continue;

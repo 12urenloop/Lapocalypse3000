@@ -8,7 +8,24 @@ from glob import glob
 
 Import("env")
 
-env.AppendUnique(CXXFLAGS=["-std=gnu++23", "-fmodules-ts"])
+# Modules are compiled with gnu++23; ensure the importer (project .cpp files) uses
+# the same dialect or GCC rejects the GMI with "language dialect differs".
+cxxflags = [f for f in env.get("CXXFLAGS", []) if not str(f).startswith("-std=")]
+for flag in ("-std=gnu++23", "-fmodules-ts"):
+    if flag not in cxxflags:
+        cxxflags.append(flag)
+env.Replace(CXXFLAGS=cxxflags)
+# Framework builders may append -std flags to CCFLAGS after pre: scripts run.
+# Force the module dialect at command level so it wins over late CCFLAGS -std.
+_cxxcom = env.get("CXXCOM")
+if _cxxcom is not None:
+    _cxxcom_str = str(_cxxcom)
+    _dialect = "-std=gnu++23 -fmodules-ts"
+    if _dialect not in _cxxcom_str:
+        if "$SOURCES" in _cxxcom_str:
+            env.Replace(CXXCOM=_cxxcom_str.replace("$SOURCES", _dialect + " $SOURCES", 1))
+        else:
+            env.Replace(CXXCOM=_cxxcom_str + " " + _dialect)
 
 project_dir = env.subst("$PROJECT_DIR")
 build_dir = env.subst("$BUILD_DIR")
@@ -98,13 +115,19 @@ def module_command(source, target, command_env):
         if flag.startswith(("-m", "-f", "-O", "--param", "-nostdlib")):
             module_flags.append(flag)
 
+    cxx_flags = [
+        str(flag)
+        for flag in flatten(command_env.get("CXXFLAGS", []))
+        if not str(flag).startswith("-std=")
+    ]
+
     return [
         command_env.subst("$CXX"),
-        "-std=gnu++23",
         "-fmodules-ts",
         "-g0",
         *module_flags,
-        *flatten(command_env.get("CXXFLAGS", [])),
+        *cxx_flags,
+        "-std=gnu++23",
         *define_flags(),
         *include_flags,
         "-c",
@@ -317,23 +340,32 @@ if entry_source:
 def update_clangd_compile_commands():
     # Best-effort: keep a clangd-oriented, sanitized compilation database in sync
     # for the active PlatformIO env (including the resolved module set).
+    pioenv = env.subst("$PIOENV")
+    idedata = os.path.join(build_dir, "idedata.json")
     compiledb = os.path.join(project_dir, "compile_commands.json")
-    if not os.path.isfile(compiledb):
+    if not os.path.isfile(idedata) and not os.path.isfile(compiledb):
         return
     generator = os.path.join(project_dir, "uploader", "gen_clangd_db.py")
     if not os.path.isfile(generator):
         return
-    pioenv = env.subst("$PIOENV")
+    cmd = [sys.executable, generator, "--env", pioenv]
+    if os.path.isfile(idedata):
+        cmd.extend(["--idedata", idedata])
+    if os.path.isfile(compiledb):
+        cmd.extend(["--compiledb", compiledb])
     try:
-        subprocess.run(
-            [sys.executable, generator, "--env", pioenv, "--compiledb", compiledb],
+        res = subprocess.run(
+            cmd,
             cwd=project_dir,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
             check=False,
         )
-    except Exception:
-        pass
+        if res.returncode != 0 and res.stdout:
+            print("[clangd-db] warning: {}".format(res.stdout.strip()))
+    except Exception as exc:
+        print("[clangd-db] warning: {}".format(exc))
 
 
 try:

@@ -23,6 +23,11 @@ GCC_ONLY_FLAGS = {
     "-fgcse-after-reload",
     "-fno-threadsafe-statics",
     "-fstack-clash-protection",
+    "-mno-target-align",
+    "-mfix-esp32-psram-cache-issue",
+    "-mfix-esp32-psram-cache-strategy=memw",
+    "-freorder-blocks",
+    "-Werror=maybe-uninitialized",
 }
 GCC_ONLY_PREFIXES = ("--param=",)
 
@@ -34,8 +39,10 @@ def clangd_target_for_compiler(compiler):
     base = os.path.basename(compiler or "")
     if "arm-none-eabi" in base:
         return CLANGD_TARGET
-    # For ESP32/xtensa and other targets, host clangd/clang++ cannot generally
-    # precompile or consume PCMs with a forced ARM target; avoid guessing.
+    if "xtensa" in base:
+        # 32-bit bare-metal ELF target matching ESP32 pointer/int sizes while
+        # avoiding host /usr/include pollution and ARM inline-asm rejections.
+        return "i386-unknown-none-elf"
     return None
 
 
@@ -236,9 +243,11 @@ def toolchain_isystem_flags(compiler):
                 candidates.append(os.path.join(ver_dir, "backward"))
                 candidates.append(os.path.join(gcc_base, ver, "include"))
                 candidates.append(os.path.join(gcc_base, ver, "include-fixed"))
-            # Target libc/newlib/sysroot headers (e.g. machine/endian.h)
+            # Target libc/newlib/picolibc/sysroot headers (e.g. machine/endian.h)
             candidates.append(os.path.join(root, tdir, "include"))
             candidates.append(os.path.join(root, tdir, "include", "newlib-nano"))
+            candidates.append(os.path.join(root, tdir, "picolibc", "include"))
+            candidates.append(os.path.join(root, "picolibc", "include"))
 
     seen = set()
     for path in candidates:
@@ -285,7 +294,7 @@ def sanitize_argv(argv):
         # wrong (e.g. RISC-V) architecture branches.
         comp_base = os.path.basename(compiler or "")
         if "xtensa" in comp_base:
-            xtensa_defs = ["-D__XTENSA__", "-D__XTENSA_EL__", "-D__xtensa__", "-D__XTENSA_WINDOWED_ABI__"]
+            xtensa_defs = ["-D__XTENSA__", "-D__XTENSA_EL__", "-D__xtensa__", "-D__XTENSA_WINDOWED_ABI__", "-D__float128=double"]
             for d in xtensa_defs:
                 if d not in existing:
                     out.insert(1, d)
@@ -468,6 +477,7 @@ def clang_precompile_command(template_command, module_name, source_path, pcm_pat
         new_argv.append(a)
         i += 1
 
+    new_argv.append("-fprebuilt-module-path=" + module_dir_abs)
     for dep, dep_pcm in sorted(dep_pcm_map.items()):
         if os.path.isfile(dep_pcm):
             new_argv.extend(["-fmodule-file={}={}".format(dep, dep_pcm)])
@@ -504,7 +514,48 @@ def build_clangd_module_pcms(template_command, discovered, order):
     return built, pcm_paths, module_dir_abs
 
 
-def pick_template(entries, env_name, entry_source):
+def find_idedata_path(env_name=None, explicit_idedata=None):
+    if explicit_idedata:
+        p = resolve_path(explicit_idedata)
+        return p if os.path.isfile(p) else None
+    if env_name:
+        p = os.path.join(PROJECT_DIR, ".pio", "build", env_name, "idedata.json")
+        return p if os.path.isfile(p) else None
+    candidates = glob(os.path.join(PROJECT_DIR, ".pio", "build", "*", "idedata.json"))
+    if candidates:
+        candidates.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+        return candidates[0]
+    return None
+
+
+def template_from_idedata(idedata):
+    argv = [idedata.get("cxx_path") or "g++"]
+    argv.extend(str(f) for f in idedata.get("cxx_flags", []))
+    for d in idedata.get("defines", []):
+        argv.append("-D" + str(d))
+    seen_inc = set()
+    for inc in idedata.get("includes", {}).get("build", []):
+        norm = os.path.normpath(str(inc))
+        if norm not in seen_inc:
+            seen_inc.add(norm)
+            argv.append("-I" + norm)
+    for sub in ("include", "src"):
+        p = os.path.normpath(os.path.join(PROJECT_DIR, sub))
+        if os.path.isdir(p) and p not in seen_inc:
+            seen_inc.add(p)
+            argv.append("-I" + p)
+    seen_sys = set()
+    for inc in idedata.get("includes", {}).get("toolchain", []):
+        norm = os.path.normpath(str(inc))
+        if norm not in seen_sys:
+            seen_sys.add(norm)
+            argv.extend(["-isystem", norm])
+    return " ".join(shlex.quote(a) for a in argv)
+
+
+def pick_template(entries, env_name, entry_source, idedata=None):
+    if idedata:
+        return template_from_idedata(idedata)
     preferred = []
     entry_rel = norm_rel(resolve_path(entry_source)) if entry_source else None
     for e in entries:
@@ -528,27 +579,43 @@ def pick_template(entries, env_name, entry_source):
         cmd = e.get("command", "")
         if ".pio/build/{}/".format(env_name) in cmd and not e.get("file", "").endswith(".c"):
             return cmd
-    for e in entries:
-        if not e.get("file", "").endswith(".c"):
-            return e.get("command", "")
-    raise RuntimeError("No C++ compile command template found for env {}".format(env_name))
+    raise RuntimeError(
+        "No C++ compile command template found for env '{}' (neither .pio/build/{}/idedata.json nor matching entries in compile_commands.json)".format(
+            env_name, env_name
+        )
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description="Generate a clangd-oriented compile_commands.json for a PlatformIO env with C++ modules.")
     parser.add_argument("--env", help="PlatformIO environment name")
+    parser.add_argument("--idedata", help="Path to PlatformIO idedata.json (defaults to .pio/build/<env>/idedata.json)")
     parser.add_argument("--compiledb", default="compile_commands.json", help="Input PlatformIO compile_commands.json")
     parser.add_argument("--output", default=".clangd-db/compile_commands.json", help="Output clangd compile_commands.json")
-    parser.add_argument("--clangd-module-pcms", action="store_true", help="Precompile and attach module PCMs for clangd (can improve module resolution but may crash some clangd versions)")
-    parser.add_argument("--no-clangd-module-pcms", action="store_true", help="Do not precompile or attach module PCMs (safer, default)")
+    parser.add_argument("--clangd-module-pcms", action="store_true", help="Precompile and attach module PCMs for clangd (default)")
+    parser.add_argument("--no-clangd-module-pcms", action="store_true", help="Do not precompile or attach module PCMs")
     args = parser.parse_args()
 
     compiledb_path = resolve_path(args.compiledb)
-    output_path = resolve_path(args.output)
-    with open(compiledb_path, "r", encoding="utf-8") as handle:
-        entries = json.load(handle)
+    entries = []
+    if os.path.isfile(compiledb_path):
+        with open(compiledb_path, "r", encoding="utf-8") as handle:
+            entries = json.load(handle)
 
-    env_name = detect_env(entries, args.env)
+    idedata_path = find_idedata_path(args.env, args.idedata)
+    idedata = None
+    if idedata_path:
+        with open(idedata_path, "r", encoding="utf-8") as handle:
+            idedata = json.load(handle)
+
+    env_name = args.env or (idedata.get("env_name") if idedata else None) or detect_env(entries, args.env)
+    if not idedata:
+        idedata_path = find_idedata_path(env_name)
+        if idedata_path:
+            with open(idedata_path, "r", encoding="utf-8") as handle:
+                idedata = json.load(handle)
+
+    output_path = resolve_path(args.output)
     ini = read_text(os.path.join(PROJECT_DIR, "platformio.ini"))
     env_opts = get_env_options(ini, env_name)
     firmware_source = env_opts.get("custom_module_firmware", "").strip()
@@ -557,15 +624,19 @@ def main():
     module_dir_abs = os.path.join(PROJECT_DIR, CLANGD_MODULE_DIR)
     built_pcms = []
     pcm_paths = {}
-    discovered_all = {}
-    all_order = []
 
     unit_map = {}
     order = []
-    use_module_pcms = bool(getattr(args, "clangd_module_pcms", False)) and not bool(getattr(args, "no_clangd_module_pcms", False))
+    use_module_pcms = not bool(getattr(args, "no_clangd_module_pcms", False))
+    template = pick_template(entries, env_name, entry_source, idedata=idedata)
     if firmware_source:
-        template = pick_template(entries, env_name, entry_source)
         unit_map, order = discover_modules(firmware_source)
+        fw_path = os.path.normpath(resolve_path(firmware_source))
+        if os.path.isfile(fw_path):
+            fw_mod_name, fw_imports = scan_module(fw_path)
+            if fw_mod_name and fw_mod_name not in unit_map:
+                unit_map[fw_mod_name] = {"source": fw_path, "imports": fw_imports}
+                order.append(fw_mod_name)
         if unit_map and use_module_pcms:
             # Precompile only modules required by the selected firmware for this env.
             # Precompiling every module in the repo with this env's flags can fail for
@@ -584,8 +655,9 @@ def main():
                         pass
             module_dir_abs = None
 
-    # Base sanitized DB.
+    # Base sanitized DB: keep only entries belonging to the active env (if any).
     by_file = {}
+    env_marker = ".pio/build/{}/".format(env_name)
     for e in entries:
         file_path = norm_rel(e.get("file", ""))
         if not file_path:
@@ -594,6 +666,8 @@ def main():
         if not cmd and "arguments" in e:
             cmd = " ".join(shlex.quote(str(a)) for a in e["arguments"])
         if not cmd:
+            continue
+        if env_marker not in cmd and env_marker not in file_path:
             continue
         by_file[file_path] = {
             "directory": PROJECT_DIR,
@@ -605,7 +679,6 @@ def main():
     selected_firmware = None
     if firmware_source:
         selected_firmware = norm_rel(resolve_path(firmware_source))
-        template = pick_template(entries, env_name, entry_source)
         # Add/replace required module units and selected firmware.
         # Attach module PCM flags only when explicitly enabled (helps module
         # resolution but can crash some clangd versions with embedded modules).
@@ -654,8 +727,17 @@ def main():
                     "file": rel,
                 }
     else:
-        # Non-module env: just sanitize existing DB.
-        pass
+        # Non-module env: populate src/ files from idedata if compile_commands.json had none.
+        if not by_file and idedata:
+            for path in glob(os.path.join(PROJECT_DIR, "src", "**", "*.cpp"), recursive=True):
+                if path.endswith(".module.cpp"):
+                    continue
+                rel = norm_rel(path)
+                by_file[rel] = {
+                    "directory": PROJECT_DIR,
+                    "command": make_command_for_source(template, path),
+                    "file": rel,
+                }
 
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as handle:

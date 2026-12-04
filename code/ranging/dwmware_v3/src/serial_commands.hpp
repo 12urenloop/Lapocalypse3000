@@ -1,10 +1,7 @@
-module;
-
+#pragma once
 #include <Arduino.h>
 
-export module serial_commands;
-
-export namespace serial_commands
+namespace serial_commands
 {
     inline constexpr size_t max_buffer_length = 64;
 

@@ -1,7 +1,6 @@
 #pragma once
 #include <uwb/UWB_common.hpp>
 #include "env/tagconfig.hpp"
-// #include <ESPNowMeshClock.h>
 
 #ifndef TAG_ID
 #define TAG_ID 1
@@ -21,7 +20,7 @@
 #include <nrf.h>
 #include <Arduino.h>
 
-import static_map;
+#include "util/static_map.hpp"
 
 uint64_t getDeviceAddress() {
     uint64_t address = NRF_FICR->DEVICEADDR[0];

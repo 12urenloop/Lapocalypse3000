@@ -93,10 +93,8 @@ extern dwt_txconfig_t txconfig_options;
 uint8_t rx_buffer[RX_BUF_LEN];
 
 /* Default communication configuration. We use default non-STS DW mode.
- * `inline` gives this external linkage: a plain namespace-scope `const` would
- * be TU-local, and the implicit constexpr UWB_Common constructor that copies
- * it into the public `config` member would then expose a TU-local entity
- * (a hard error under C++20+ modules / -fmodules-ts). */
+ * `inline` gives this configuration one shared definition when included by
+ * more than one translation unit. */
 inline const dwt_config_t standard_dwconfig = {
         5,               /* Channel number. */
         DWT_PLEN_1024,    /* Preamble length. Used in TX only. */

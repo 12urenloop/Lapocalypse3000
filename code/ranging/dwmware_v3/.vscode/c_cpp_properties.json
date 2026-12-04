@@ -758,7 +758,6 @@
                 "-mlongcalls",
                 "-mdisable-hardware-atomics",
                 "-std=gnu++23",
-                "-fmodules-ts",
                 ""
             ]
         }

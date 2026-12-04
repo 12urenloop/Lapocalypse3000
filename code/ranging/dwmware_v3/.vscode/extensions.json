@@ -3,9 +3,9 @@
         "Jason2866.esp-decoder",
         "pioarduino.pioarduino-ide",
         "platformio.platformio-ide",
-        "llvm-vs-code-extensions.vscode-clangd"
+        "ms-vscode.cpptools"
     ],
     "unwantedRecommendations": [
-        "ms-vscode.cpptools-extension-pack"
+        "llvm-vs-code-extensions.vscode-clangd"
     ]
 }

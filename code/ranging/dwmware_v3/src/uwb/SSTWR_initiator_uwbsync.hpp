@@ -1,11 +1,9 @@
-module;
+#pragma once
 
 #include "uwb/UWB_common.hpp"
 #include "env/anchorconfig.hpp"
 #include "env/tagconfig.hpp"
 #include <WiFi.h>
-
-export module sstwr_initiator_uwbsync;
 
 #define RESP_RX_TIMEOUT_UUS 400
 
@@ -19,12 +17,12 @@ export module sstwr_initiator_uwbsync;
 
 #define DISTBUFSIZE 5
 
-import static_map;
+#include "util/static_map.hpp"
 
-export inline constexpr size_t tag_count = N_TAGS;
+inline constexpr size_t tag_count = N_TAGS;
 
 //test
-export struct TagState
+struct TagState
 {
     double distances[DISTBUFSIZE] = {-10.0, -10.0, -10.0, -10.0, -10.0};
     uint64_t timestamp = 0;
@@ -60,7 +58,7 @@ uint16_t primes[20] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29,
 
 
 uint8_t expected_sender = 0x0;
-export class SSTWR_Initiator : UWB_Common
+class SSTWR_Initiator : UWB_Common
 {
 public:
     uint64_t nextSlot_us;
@@ -305,7 +303,6 @@ public:
                 }else{
                     Serial.println(">FLNOK: " + String(frame_len) + "for tag " + String(target_tag_ix));
                 }
-                // Serial.println(anchorConfig.meshClock.meshMillis()); //TODO add UWB mesh millis
             }
         }
         else
@@ -317,7 +314,6 @@ public:
                 Serial.print(" ");
                 Serial.print(target_tag_ix);
                 Serial.print(" ");
-                // Serial.println(anchorConfig.meshClock.meshMillis()); //TODO add UWB mesh millis
             }
             /* Clear RX error/timeout events in the DW IC status register. */
             dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR);
@@ -345,7 +341,7 @@ public:
     }
 };
 
-export double filterDistance(TagState* tagstate){
+inline double filterDistance(TagState* tagstate){
     if(tagstate->size == 0)
         return -10.0;
     double max = tagstate->distances[0];

@@ -1,7 +1,7 @@
 
-export module static_map;
+#pragma once
 
-export namespace ct {
+namespace ct {
 
 using u64 = unsigned long long;
 using u32 = unsigned int;
@@ -48,7 +48,7 @@ class StaticMap {
   }
 
 public:
-  consteval StaticMap(const Entry<Key, Value> (&entries)[N]) {
+  constexpr StaticMap(const Entry<Key, Value> (&entries)[N]) {
     for (u32 i = 0; i < N; ++i)
       entries_[i] = entries[i];
 
@@ -76,13 +76,7 @@ public:
     }
 
     if (!found) {
-#ifdef __cpp_exceptions
-      throw "StaticMap: primary hash search failed";
-#else
-      // Force a constant-evaluation failure when exceptions are disabled.
-      // Division by zero is not permitted in a constant expression.
-      (void)(1 / 0);
-#endif
+      __builtin_unreachable();
     }
 
     // Calculate secondary table offsets.
@@ -131,13 +125,7 @@ public:
       }
 
       if (!bucket_found) {
-#ifdef __cpp_exceptions
-        throw "StaticMap: secondary hash search failed";
-#else
-        // Force a constant-evaluation failure when exceptions are disabled.
-        // Division by zero is not permitted in a constant expression.
-        (void)(1 / 0);
-#endif
+        __builtin_unreachable();
       }
 
       // Insert entries into shared storage.
@@ -184,7 +172,7 @@ public:
 };
 
 template <typename Key, typename Value, u32 N>
-consteval auto make_static_map(const Entry<Key, Value> (&entries)[N]) {
+constexpr auto make_static_map(const Entry<Key, Value> (&entries)[N]) {
   return StaticMap<Key, Value, N>(entries);
 }
 

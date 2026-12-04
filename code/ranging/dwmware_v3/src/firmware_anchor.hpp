@@ -31,7 +31,7 @@ inline void anchor_setup()
 
     uwb_initiator.setup();
     setup_espnow();
-    esp_now_register_recv_cb(anchor_on_receive);
+    esp_now_register_recv_cb(anchorOnReceive);
 }
 
 inline void anchor_loop()
@@ -55,9 +55,9 @@ inline void anchor_loop()
     }
 
     delay(ANCHOR_ID);
-    send_data(uwb_initiator.tagIDs,
-              uwb_initiator.distances,
-              uwb_initiator.getAddress() - 0xA0);
+    sendData(uwb_initiator.tagIDs,
+             uwb_initiator.distances,
+             uwb_initiator.getAddress() - 0xA0);
     last_report_ms = now;
 }
 

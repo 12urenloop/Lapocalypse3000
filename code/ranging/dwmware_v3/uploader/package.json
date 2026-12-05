@@ -1,22 +1,12 @@
 {
-  "name": "uploader",
-  "version": "1.0.0",
-  "description": "",
-  "license": "ISC",
-  "author": "",
+  "name": "dwmware-uploader",
+  "private": true,
   "type": "module",
-  "main": "auto_upload_by_device_info.ts",
   "scripts": {
-    "getinfo": "tsx getinfo_serial.ts",
-    "auto-upload": "tsx auto_upload_by_device_info.ts"
+    "upload": "node --experimental-strip-types --no-warnings=ExperimentalWarning uploader.ts",
+    "detect": "node --experimental-strip-types --no-warnings=ExperimentalWarning uploader.ts --dry-run"
   },
   "dependencies": {
-    "@serialport/parser-readline": "^13.0.0",
-    "serialport": "^13.0.0"
-  },
-  "devDependencies": {
-    "@types/node": "^24.3.0",
-    "tsx": "^4.20.5",
-    "typescript": "^5.9.2"
+    "dax": "^0.50.2"
   }
 }

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "mappings": {
+    "usb:10c4:ea60:Silicon Labs CP210x UART Bridge[cp210x]|esp32:none": {
+      "env": "nrftag2"
+    },
+    "usb:1a86:7523:QinHeng Electronics CH340 serial converter[ch341]|esp32:ESP32-D0WD-V3 (revision v3.1)": {
+      "env": "wemosanchor01"
+    },
+    "usb:1a86:7523:QinHeng Electronics CH340 serial converter[ch341]|esp32:ESP32-D0WDQ6 (revision v1.1)": {
+      "env": "wemosanchor01"
+    },
+    "usb:1a86:7523:QinHeng Electronics CH340 serial converter[ch341]|esp32:ESP32-S3 (QFN56) (revision v0.2)": {
+      "env": "s3anchor01"
+    }
+  }
+}

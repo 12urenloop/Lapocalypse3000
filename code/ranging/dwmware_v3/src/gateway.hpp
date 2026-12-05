@@ -1,4 +1,7 @@
 #pragma once
+#ifndef INFOSTRING
+#define INFOSTRING "LP3K device"
+#endif
 
 #include "espnow_protocol.hpp"
 #include "serial_commands.hpp"

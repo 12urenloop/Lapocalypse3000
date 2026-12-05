@@ -1,4 +1,7 @@
 #pragma once
+#ifndef INFOSTRING
+#define INFOSTRING "LP3K device"
+#endif
 
 #include "env/anchorconfig.hpp"
 #include "espnow_reporter.hpp"
@@ -17,6 +20,7 @@ inline SSTWR_Initiator uwb_initiator(anchor_config);
 inline unsigned long last_report_ms = 0;
 inline String serial_buffer;
 inline bool uwb_enabled = true;
+
 
 inline void anchor_setup()
 {

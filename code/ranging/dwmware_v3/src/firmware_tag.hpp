@@ -7,7 +7,7 @@
 #include "uwb/SSTWR_responder_uwbsync.hpp"
 
 #ifndef INFOSTRING
-#define INFOSTRING "NODEVINFOSET"
+#define INFOSTRING "LP3K device"
 #endif
 
 inline SSTWR_Responder uwb_responder({standard_dwconfig});

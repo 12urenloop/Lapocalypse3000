@@ -15,20 +15,10 @@
 #define ANCHOR_ID 0x0
 #endif
 
-#define DISTBUFSIZE 5
-
+#include "uwb/ranging_types.hpp"
 #include "util/static_map.hpp"
 
 inline constexpr size_t tag_count = N_TAGS;
-
-//test
-struct TagState
-{
-    double distances[DISTBUFSIZE] = {-10.0, -10.0, -10.0, -10.0, -10.0};
-    uint64_t timestamp = 0;
-    bool consumed = true;
-    uint8_t size = 0;
-};
 
 constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
     {0xCCDCC5D8CBB0, 0xA1},
@@ -110,7 +100,7 @@ public:
 
         unsigned int rx_timeout = 7000;
         dwt_write32bitreg(RX_FWTO_ID, rx_timeout);
-        txmsg.msgtype = AnchorRange;
+        txmsg.msgtype = RangeInit;
 
         WiFi.mode(WIFI_MODE_STA);
         uint64_t wifimac = ESP.getEfuseMac();
@@ -225,7 +215,7 @@ public:
                 dwt_readrxdata(rx_buffer, frame_len, 0);
                 rxmsg = (TagPacket*)rx_buffer;
 
-                if (rxmsg->sender == expected_sender && rxmsg->receiver == config.address && rxmsg->msgtype == TagRangeResp)
+                if (rxmsg->sender == expected_sender && rxmsg->receiver == config.address && rxmsg->msgtype == RangeResp)
                 {
 
                     uint32_t poll_tx_ts, resp_rx_ts, poll_rx_ts, resp_tx_ts;
@@ -341,44 +331,3 @@ public:
     }
 };
 
-inline double filterDistance(TagState* tagstate){
-    if(tagstate->size == 0)
-        return -10.0;
-    double max = tagstate->distances[0];
-    size_t maxi = 0;
-
-    size_t size = min((uint8_t)DISTBUFSIZE, tagstate->size);
-    // Serial.print("s= ");
-    // Serial.print(size);
-    // Serial.print(" = ");
-    for(size_t i = 0; i < size; i++){
-        // Serial.print(" "); Serial.print(tagstate->distances[i]);
-        if(tagstate->distances[i] > max){
-            max = tagstate->distances[i];
-            maxi = i;
-        } 
-    }
-    // Serial.println();
-
-    double min = tagstate->distances[0];
-    size_t mini = 0;
-    for(size_t i = 1; i < size; i++){
-        if(tagstate->distances[i] < min){
-            min = tagstate->distances[i];
-            mini = i;
-        } 
-    }
-
-    if(size <= 2) return min;
-
-    double sum = 0.0;
-    for(size_t i = 0; i < size; i++){
-        if(i == mini || i == maxi) continue;
-        sum += tagstate->distances[i];
-    }
-
-    // Serial.print("sum: ");
-    // Serial.println(sum / (size - 2));
-
-    return sum / (size - 2);
-}

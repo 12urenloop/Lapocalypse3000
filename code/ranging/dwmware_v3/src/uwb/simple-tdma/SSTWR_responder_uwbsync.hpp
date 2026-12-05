@@ -92,7 +92,7 @@ public:
         // trim_calc_val = (TARGET_XTAL_OFFSET_VALUE_PPM_MAX + TARGET_XTAL_OFFSET_VALUE_PPM_MIN) / 2;
         // offset_ppm_calc_val = CLOCK_OFFSET_PPM_TO_RATIO * 1e6;
 
-        txmsg.msgtype = TagRangeResp;
+        txmsg.msgtype = RangeResp;
 
         auto addresslookup = idmap.find(getDeviceAddress());
         if(addresslookup == nullptr){
@@ -147,7 +147,7 @@ public:
 
                 /* Check that the frame is a poll sent by "SS TWR initiator" example.
                  * As the sequence number field of the frame is not relevant, it is cleared to simplify the validation of the frame. */
-                if (rxmsg->receiver == config.address && rxmsg->msgtype == AnchorRange) // if destination is our address
+                if (rxmsg->receiver == config.address && rxmsg->msgtype == RangeInit) // if destination is our address
                 {
                     // UART_puts("CHECK\r\n");
 

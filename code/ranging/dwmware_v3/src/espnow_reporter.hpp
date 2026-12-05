@@ -1,7 +1,9 @@
 #pragma once
 
 #include "espnow_protocol.hpp"
-#include "uwb/SSTWR_initiator_uwbsync.hpp"
+#include "env/tagconfig.hpp"
+#include "types/taginfo.hpp"
+#include "uwb/ranging_types.hpp"
 
 #ifndef USEWIFI
 #define USEWIFI true

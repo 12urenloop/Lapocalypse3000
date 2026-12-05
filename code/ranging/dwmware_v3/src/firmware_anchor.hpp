@@ -4,9 +4,45 @@
 #endif
 
 #include "env/anchorconfig.hpp"
-#include "espnow_reporter.hpp"
 #include "serial_commands.hpp"
-#include "uwb/SSTWR_initiator_uwbsync.hpp"
+#include "uwb/uwb_mac.hpp"
+
+#ifndef ANCHOR_ID
+#define ANCHOR_ID 0
+#endif
+
+#if defined(LP3K_UWB_MAC_DYNAMIC)
+// dynamic-tdma: roles flipped -> anchor acts as responder
+#include "uwb/dynamic-tdma/anchor_ranging.hpp"
+
+inline SSTWR_Responder uwb_responder({standard_dwconfig});
+inline String serial_buffer;
+
+inline void anchor_setup()
+{
+#if BOARD == DWM3001C
+    Serial.setPins(15, 19);
+#endif
+
+    Serial.begin(115200);
+    Serial.println("LAPOCALYPSE3000 ANCHOR");
+    Serial.printf("ANCHOR ID: %u\n", ANCHOR_ID);
+    Serial.printf("BOARD ID: %u\n", BOARD);
+    Serial.println("UWB MAC: dynamic-tdma (anchor=responder)");
+
+    uwb_responder.setup();
+}
+
+inline void anchor_loop()
+{
+    serial_commands::process(Serial, serial_buffer, INFOSTRING);
+    uwb_responder.loop();
+}
+
+#else
+// simple-tdma (default): anchor acts as initiator (original behavior)
+#include "espnow_reporter.hpp"
+#include "uwb/simple-tdma/SSTWR_initiator_uwbsync.hpp"
 
 inline constexpr uint32_t kRangingIntervalMs = 24;
 inline constexpr uint32_t kReportIntervalMs = 175;
@@ -21,7 +57,6 @@ inline unsigned long last_report_ms = 0;
 inline String serial_buffer;
 inline bool uwb_enabled = true;
 
-
 inline void anchor_setup()
 {
 #if BOARD == DWM3001C
@@ -32,6 +67,7 @@ inline void anchor_setup()
     Serial.println("LAPOCALYPSE3000 ANCHOR");
     Serial.printf("ANCHOR ID: %u\n", ANCHOR_ID);
     Serial.printf("BOARD ID: %u\n", BOARD);
+    Serial.println("UWB MAC: simple-tdma (anchor=initiator)");
 
     uwb_initiator.setup();
     setup_espnow();
@@ -64,6 +100,7 @@ inline void anchor_loop()
              uwb_initiator.getAddress() - 0xA0);
     last_report_ms = now;
 }
+#endif
 
 inline void firmware_setup()
 {

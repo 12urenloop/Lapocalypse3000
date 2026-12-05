@@ -129,20 +129,12 @@ struct __attribute__((packed)) AnchorPacket{
 };
 
 enum MsgType{
-    AnchorRange = 0,
-    TagRangeResp = 1,
+    RangeInit = 0,
+    RangeResp = 1,
 };
 
 class UWB_Common{
     public:
-
-    // void write_tx_frame(const void* payload, uint16_t payload_len){
-    //     uint8_t frame[RX_BUF_LEN] = {};
-    //     memcpy(frame, payload, payload_len);
-    //     const uint16_t frame_len = payload_len + DWT_FRAME_CRC_LEN;
-    //     dwt_writetxdata(frame_len, frame, 0);
-    //     dwt_writetxfctrl(frame_len, 0, 1);
-    // }
     
     struct Config{
         dwt_config_t dwconfig;

@@ -1,6 +1,7 @@
 #pragma once
 #include "uwb/UWB_common.hpp"
 #include "env/tagconfig.hpp"
+#include "uwb/dynamic-tdma/config.hpp"
 
 #ifndef TAG_ID
 #define TAG_ID 1
@@ -36,16 +37,24 @@
 #define XTALTRIM 26
 #endif
 
+
 constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
-    {0xEDA70CC27E5, 0xB1},
-    {0x36EED12781C5, 0xB2},
-    {0x45D43AA59735, 0xB3},
+    {0xCCDCC5D8CBB0, 0xA1},
+    {0x4879C7D8CBB0, 0xA2},
+    {0xF404916CDDA0, 0xA3},
+    {0x8FFDB7EDC0C, 0xA4},
+    {0xD474BA6D9FE8, 0xA5},
+    {0xC8ACD6513E38, 0xA6},
+    {0x94F9D3A172E0, 0xA7}
 };
+
 
 inline constexpr auto idmap = ct::make_static_map(entries);
 
 TagPacket txmsg;
 AnchorPacket* rxmsg;
+
+BeaconPacket beaconmsg;
 class SSTWR_Responder : UWB_Common
 {
 public:
@@ -94,10 +103,63 @@ public:
         Serial.print("set address to ");
         Serial.println(txmsg.sender, HEX);
 
+        beaconmsg.sender = config.address;
     }
 
     void loop(){
         SSTWR_respond();
+        send_beacon();
+    }
+
+    void send_beacon(){
+        dwt_forcetrxoff(); // turn off RX before sending beacon
+        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK); // reset status
+        uint32_t systime = dwt_readsystimestamphi32();
+        dwt_write32bitreg(SYS_TIME_ID, 0);
+        uint64_t synctime = ts_sync_base + systime;
+        
+        uint32_t superframe_seq = synctime / DynMac::superframe_duration_ticks;
+        if(superframe_seq % DynMac::n_anchors != (config.address - 0xA0 - 1)) return; // it's not our time to send a beacon
+
+        uint64_t nextBeaconTxTime = (superframe_seq + 1) * DynMac::superframe_duration_ticks;
+        
+        if(nextBeaconTxTime - synctime > 15 * DynMac::slot_duration_ticks) //too soon to prepare beacon send already, listen meanwhile
+        {
+            Serial.print("BSOON: ");
+            Serial.println((nextBeaconTxTime - synctime) / MS_TO_DWT_TIME);
+            return;
+        }
+        beaconmsg.synctime = nextBeaconTxTime;
+        dwt_writetxdata(sizeof(beaconmsg), (uint8_t*)&txmsg, 0);   /* Zero offset in TX buffer. */
+        dwt_writetxfctrl(sizeof(beaconmsg) + DWT_FRAME_CRC_LEN, 0, 1); 
+        if (nextBeaconTxTime < synctime + MS_TO_DWT_TIME * 2) return; //past deadline
+
+        //schedule send, taking possible rollover into account
+        if(nextBeaconTxTime - ts_sync_base <= UINT32_MAX)
+            dwt_setdelayedtrxtime(nextBeaconTxTime - ts_sync_base);
+        else{
+            dwt_setdelayedtrxtime(nextBeaconTxTime - ts_sync_base - (1ULL << 32));
+            Serial.println("NRTX");
+        }
+
+        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK);
+        int ret = dwt_starttx(DWT_START_TX_DELAYED);
+        Serial.print("B ");
+
+        if (ret != 0)
+        {
+            Serial.print("Beacon SEND FAILED, send result =");
+            Serial.println(ret);
+            delay(100);
+            return;
+        }
+
+        /* Poll DW IC until TX frame sent event set. See NOTE 6 below. */
+        while (!(status_reg = dwt_read32bitreg(SYS_STATUS_ID) & SYS_STATUS_TXFRS_BIT_MASK))
+        {
+        };
+        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK);
+
     }
 
     void SSTWR_respond(){
@@ -107,12 +169,15 @@ public:
         long iters = 0;
         uint32_t resp_tx_time;
         unsigned long startms = millis();
+
+        dwt_setrxtimeout(9 * 1000);
         
         /* Poll for reception of a frame or error/timeout. See NOTE 6 below. */
         dwt_rxenable(DWT_START_RX_IMMEDIATE);
-        while (!((status_reg = dwt_read32bitreg(SYS_STATUS_ID)) & (SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_ERR)))
+        while (!((status_reg = dwt_read32bitreg(SYS_STATUS_ID)) & (SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_ERR | SYS_STATUS_RXFTO_BIT_MASK)))
         { 
             if(iters % 1000 == 0 && millis() - startms >= 1000){
+                Serial.println("spinlock timeout");
                 break;
             }
             iters ++;
@@ -230,27 +295,14 @@ public:
                 Serial.println(frame_len);
             }
         }
+        else if(status_reg & SYS_STATUS_RXFTO_BIT_MASK){
+            Serial.println();
+            Serial.println("TO");
+        }
         else
         {
             Serial.println("RX error");
-            Serial.println(status_reg);
-            // Serial.print("B ");
-            // Serial.print((uint32_t)(ts_sync_base >> 32), HEX);
-            // Serial.print((uint32_t)ts_sync_base, HEX);
-
-            // Serial.print(" S ");
-            // Serial.print(last_systime, HEX);
-
-            // Serial.print(" | ");
-
-            // Serial.print((uint32_t)((ts_sync_base + last_systime) >> 32), HEX);
-            // Serial.print((uint32_t)(ts_sync_base + last_systime), HEX);
-            // Serial.print(" | ");
-
-            // Serial.print((uint32_t)(txmsg.synctime >> 32), HEX);
-            // Serial.print((uint32_t)(txmsg.synctime), HEX);
-            // Serial.println();
-            /* Clear RX error events in the DW IC status register. */
+            Serial.println(status_reg, HEX);
             dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_ALL_RX_ERR);
         }
     }

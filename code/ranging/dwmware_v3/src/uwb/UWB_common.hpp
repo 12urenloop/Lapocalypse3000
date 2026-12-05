@@ -128,6 +128,13 @@ struct __attribute__((packed)) AnchorPacket{
     uint64_t synctime;
 };
 
+struct __attribute__((packed)) BeaconPacket{
+    uint8_t sender;
+    uint8_t msgtype;
+    uint16_t seq;
+    uint64_t synctime;
+};
+
 enum MsgType{
     RangeInit = 0,
     RangeResp = 1,

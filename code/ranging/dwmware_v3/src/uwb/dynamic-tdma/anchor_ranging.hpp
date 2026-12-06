@@ -107,6 +107,7 @@ public:
     }
 
     void loop(){
+        common_loop();
         SSTWR_respond();
         send_beacon();
     }
@@ -118,15 +119,20 @@ public:
         dwt_write32bitreg(SYS_TIME_ID, 0);
         uint64_t synctime = ts_sync_base + systime;
         
-        uint32_t superframe_seq = synctime / DynMac::superframe_duration_ticks;
+        uint64_t superframe_seq = synctime / DynMac::superframe_duration_ticks;
         if(superframe_seq % DynMac::n_anchors != (config.address - 0xA0 - 1)) return; // it's not our time to send a beacon
 
         uint64_t nextBeaconTxTime = (superframe_seq + 1) * DynMac::superframe_duration_ticks;
         
         if(nextBeaconTxTime - synctime > 15 * DynMac::slot_duration_ticks) //too soon to prepare beacon send already, listen meanwhile
         {
-            Serial.print("BSOON: ");
-            Serial.println((nextBeaconTxTime - synctime) / MS_TO_DWT_TIME);
+            // Serial.print("BSOON: ");
+            // PRINTVAR(systime / MS_TO_DWT_TIME);
+            // PRINTVAR(ts_sync_base / MS_TO_DWT_TIME);
+            // PRINTVAR(synctime / MS_TO_DWT_TIME);
+            // PRINTVAR(superframe_seq);
+            // PRINTVAR(nextBeaconTxTime / MS_TO_DWT_TIME);
+            // PRINTVAR((nextBeaconTxTime - synctime) / MS_TO_DWT_TIME);
             return;
         }
         beaconmsg.synctime = nextBeaconTxTime;
@@ -296,8 +302,8 @@ public:
             }
         }
         else if(status_reg & SYS_STATUS_RXFTO_BIT_MASK){
-            Serial.println();
-            Serial.println("TO");
+            // Serial.println();
+            // Serial.println("TO");
         }
         else
         {

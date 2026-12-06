@@ -89,7 +89,7 @@ extern dwt_txconfig_t txconfig_options;
 /* Buffer to store received response message.
  * Its size is adjusted to longest frame that this example code is supposed to handle. */
 #define DWT_FRAME_CRC_LEN 2
-#define RX_BUF_LEN 32
+#define RX_BUF_LEN 64
 uint8_t rx_buffer[RX_BUF_LEN];
 
 /* Default communication configuration. We use default non-STS DW mode.
@@ -134,6 +134,15 @@ struct __attribute__((packed)) BeaconPacket{
     uint16_t seq;
     uint64_t synctime;
 };
+
+struct __attribute__((packed)) DynTagRangePacket{
+    uint8_t sender;
+    uint8_t receiver;
+    uint8_t msgtype;
+    uint16_t seq;
+    uint64_t synctime;
+};
+
 
 enum MsgType{
     RangeInit = 0,
@@ -237,7 +246,7 @@ class UWB_Common{
         // uint32_t synctime = systime + uwb_sync_offset;
         if(last_systime > systime){
             ts_sync_base += (uint64_t{1} << 32); // right?
-            Serial.print("RLO SY: ");
+            Serial.print("RLO: ");
             Serial.print((uint32_t)((ts_sync_base + systime) / MS_TO_DWT_TIME / 100), HEX);
             Serial.print(" ");
             Serial.println((uint32_t)((ts_sync_base + systime) / MS_TO_DWT_TIME / 100));

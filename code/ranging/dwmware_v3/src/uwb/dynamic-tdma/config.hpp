@@ -13,3 +13,17 @@ namespace DynMac{
     constexpr uint32_t n_slots = 50;
     constexpr uint64_t superframe_duration_ticks = slot_duration_ticks * n_slots;
 }
+
+struct AnchorInfo{
+    uint64_t lastRX;
+    float RSSI_sum; // for calculating rolling mean
+    uint8_t slots_reserved[DynMac::n_anchors / 8 + 1];
+
+    AnchorInfo(){
+        lastRX = 0;
+        RSSI_sum = 0.0f;
+        for(int i = 0; i < sizeof(slots_reserved) / sizeof(uint8_t); i++){
+            slots_reserved[i] = 0;
+        }
+    }
+};

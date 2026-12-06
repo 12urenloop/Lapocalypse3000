@@ -43,6 +43,8 @@ uint8_t tx_marker_msg[] = {0x0 + ANCHOR_ID, ANCHORBROADCAST, 0xE5, 0, 0, 0, 0, 0
 AnchorPacket txmsg;
 BeaconPacket *rxbeacon;
 
+AnchorInfo anchorinfos[DynMac::n_anchors];
+
 uint16_t primes[20] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29,
                        31, 37, 41, 43, 47, 53, 59, 61, 67, 71};
 
@@ -176,6 +178,12 @@ public:
             {
                 dwt_readrxdata(rx_buffer, frame_len, 0);
                 rxbeacon = (BeaconPacket *)&rx_buffer;
+
+                uint32_t systime = dwt_readsystimestamphi32();
+                dwt_write32bitreg(SYS_TIME_ID, 0);
+                uint64_t synctime = ts_sync_base + systime;
+
+                anchorinfos[rxbeacon->sender - 0xA0 - 1].lastRX = synctime;
 
                 PRINTVARHEX(rxbeacon->sender);
             }

@@ -51,7 +51,6 @@ constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
 
 inline constexpr auto idmap = ct::make_static_map(entries);
 
-TagPacket txmsg;
 AnchorPacket* rxmsg;
 
 BeaconPacket beaconmsg;
@@ -89,7 +88,7 @@ public:
         // trim_calc_val = (TARGET_XTAL_OFFSET_VALUE_PPM_MAX + TARGET_XTAL_OFFSET_VALUE_PPM_MIN) / 2;
         // offset_ppm_calc_val = CLOCK_OFFSET_PPM_TO_RATIO * 1e6;
 
-        txmsg.msgtype = RangeResp;
+        beaconmsg.msgtype = RangeResp;
 
         auto addresslookup = idmap.find(getDeviceAddress());
         if(addresslookup == nullptr){
@@ -99,9 +98,9 @@ public:
             //this just crashes the firmware for now
         }
         config.address = *addresslookup;
-        txmsg.sender = config.address;
+        beaconmsg.sender = config.address;
         Serial.print("set address to ");
-        Serial.println(txmsg.sender, HEX);
+        Serial.println(beaconmsg.sender, HEX);
 
         beaconmsg.sender = config.address;
     }
@@ -136,7 +135,7 @@ public:
             return;
         }
         beaconmsg.synctime = nextBeaconTxTime;
-        dwt_writetxdata(sizeof(beaconmsg), (uint8_t*)&txmsg, 0);   /* Zero offset in TX buffer. */
+        dwt_writetxdata(sizeof(beaconmsg), (uint8_t*)&beaconmsg, 0);   /* Zero offset in TX buffer. */
         dwt_writetxfctrl(sizeof(beaconmsg) + DWT_FRAME_CRC_LEN, 0, 1); 
         if (nextBeaconTxTime < synctime + MS_TO_DWT_TIME * 2) return; //past deadline
 
@@ -226,16 +225,16 @@ public:
                     /* Write all timestamps in the final message. See NOTE 8 below. */
                     // resp_msg_set_ts(&tx_resp_msg[RESP_MSG_POLL_RX_TS_IDX], poll_rx_ts);
                     // resp_msg_set_ts(&tx_resp_msg[RESP_MSG_RESP_TX_TS_IDX], resp_tx_ts);
-                    txmsg.resp_delay = (uint32_t)resptime;
-                    txmsg.synctime = ts_sync_base + resp_tx_time;
+                    beaconmsg.resp_delay = (uint32_t)resptime;
+                    beaconmsg.synctime = ts_sync_base + resp_tx_time;
                     // resp_msg_set_ts(&tx_resp_msg[RESP_SYSTS_IDX], (uint32_t)0xF0F0);
                     
                     /* Write and send the response message. See NOTE 9 below. */
                     // tx_resp_msg[ALL_MSG_SN_IDX] = frame_seq_nb;
-                    txmsg.receiver = rxmsg->sender;  // receiver is the sender of the received packet
-                    // write_tx_frame(&txmsg, sizeof(txmsg));
-                    dwt_writetxdata(sizeof(txmsg), (uint8_t*)&txmsg, 0);   /* Zero offset in TX buffer. */
-                    dwt_writetxfctrl(sizeof(txmsg) + DWT_FRAME_CRC_LEN, 0, 1);            /* Zero offset in TX buffer, ranging. */
+                    beaconmsg.receiver = rxmsg->sender;  // receiver is the sender of the received packet
+                    // write_tx_frame(&beaconmsg, sizeof(beaconmsg));
+                    dwt_writetxdata(sizeof(beaconmsg), (uint8_t*)&beaconmsg, 0);   /* Zero offset in TX buffer. */
+                    dwt_writetxfctrl(sizeof(beaconmsg) + DWT_FRAME_CRC_LEN, 0, 1);            /* Zero offset in TX buffer, ranging. */
                     
                     ret = dwt_starttx(DWT_START_TX_DELAYED | DWT_RESPONSE_EXPECTED);
                     // Serial.print("B ");
@@ -247,8 +246,8 @@ public:
 
                     // Serial.print(" | ");
 
-                    // Serial.print((uint32_t)(txmsg.synctime >> 32), HEX);
-                    // Serial.print((uint32_t)(txmsg.synctime), HEX);
+                    // Serial.print((uint32_t)(beaconmsg.synctime >> 32), HEX);
+                    // Serial.print((uint32_t)(beaconmsg.synctime), HEX);
                     // Serial.println();
 
                     /* If dwt_starttx() returns an error, abandon this ranging exchange and proceed to the next one. See NOTE 10 below. */

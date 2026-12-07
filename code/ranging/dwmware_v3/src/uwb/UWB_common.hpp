@@ -143,6 +143,14 @@ struct __attribute__((packed)) DynTagRangePacket{
     uint64_t synctime;
 };
 
+struct __attribute__((packed)) DynRangeRespPacket{
+    uint8_t sender;
+    uint8_t receiver;
+    uint8_t msgtype;
+    uint32_t resp_delay;
+    int32_t synctime_delta;
+};
+
 
 
 

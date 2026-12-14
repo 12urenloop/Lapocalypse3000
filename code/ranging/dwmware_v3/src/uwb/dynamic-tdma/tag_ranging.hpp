@@ -139,7 +139,11 @@ public:
         rangemsg.sender = UWB_Common::config.address; // set sender
         tx_marker_msg[0] = UWB_Common::config.address;
 
-        mySlots[config.address - 0xB0] = 0xF; //placeholder
+        mySlots[config.address - 0xB0] = 0xFF; //placeholder
+
+        for(int i = 0; i < DynMac::n_anchors; i++){
+            anchorinfos[i].lastRX = 0;
+        }
 
         // only disable RX led (green)
         // dwt_write32bitreg(GPIO_MODE_ID, (0b001 << 18) | (0b001 << 15) | (0b001 << 12) | (0b001 << 9) | (0b000 << 6) | (0b001 << 3) | (0b001 << 0));
@@ -158,7 +162,7 @@ public:
 
         uint32_t systime = dwt_readsystimestamphi32();
         dwt_write32bitreg(SYS_TIME_ID, 0);
-        synctime = ts_sync_base + systime;
+        synctime = ts_sync_base + (uint64_t)systime;
         superframe_seq = synctime / DynMac::superframe_duration_ticks;
 
         nextslot = (uint32_t)(synctime - (superframe_seq * DynMac::superframe_duration_ticks)) / DynMac::slot_duration_ticks + 1;
@@ -171,7 +175,6 @@ public:
         
 
         beacon_listen();
-        delay(1);
     }
 
     bool is_rx_active()
@@ -189,7 +192,7 @@ public:
 
     void rangeSlot(){
 
-        dwt_setrxtimeout(1 * 1000);
+        dwt_setrxtimeout(80 * 1000);
 
         dwt_forcetrxoff(); // turn off TX/RX
         dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK); // reset status
@@ -206,15 +209,8 @@ public:
             dwt_setdelayedtrxtime(txTime - ts_sync_base - (1ULL << 32));
             Serial.println("NRTX");
         }
-        uint8_t anchorToRange = lastAnchorIndex + 1;
-        while(anchorToRange % DynMac::n_anchors != lastAnchorIndex){
-            if(synctime - anchorinfos[anchorToRange % DynMac::n_anchors].lastRX < 5 * 1000 * MS_TO_DWT_TIME){
-                break;
-            }
-            anchorToRange += 1;
-        }
-        lastAnchorIndex = anchorToRange;
-        rangemsg.receiver = anchorToRange;
+        
+        // PRINTVARHEX(rangemsg.receiver);
         rangemsg.synctime = txTime;
         dwt_writetxdata(sizeof(rangemsg), (uint8_t*)&rangemsg, 0);   /* Zero offset in TX buffer. */
         dwt_writetxfctrl(sizeof(rangemsg) + DWT_FRAME_CRC_LEN, 0, 1); 
@@ -225,6 +221,8 @@ public:
         {
             Serial.print("Range SEND FAILED, send result =");
             Serial.println(ret);
+            status_reg = dwt_read32bitreg(SYS_STATUS_ID);
+            PRINTVARHEX(status_reg);
             delay(100);
             return;
         }
@@ -239,7 +237,14 @@ public:
         {
         };
 
-        if (status_reg & SYS_STATUS_RXFCG_BIT_MASK)
+        uint8_t rxstatus;
+        do{
+            rxstatus = dwt_read8bitoffsetreg(RDB_STATUS_ID, 0);
+            status_reg = dwt_read32bitreg(SYS_STATUS_ID);
+        }while(!((rxstatus & RDB_STATUS_RXFCG0_BIT_MASK) || (rxstatus & RDB_STATUS_RXFCG1_BIT_MASK)) &&
+                !(status_reg & (SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR)));
+
+        if ((rxstatus & RDB_STATUS_RXFCG0_BIT_MASK) || (rxstatus & RDB_STATUS_RXFCG1_BIT_MASK))
         {
             /* Clear good RX frame event in the DW IC status register. */
             dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK);
@@ -247,9 +252,9 @@ public:
             if (frame_len == sizeof(DynRangeRespPacket) + DWT_FRAME_CRC_LEN)
             {
                 dwt_readrxdata(rx_buffer, frame_len, 0);
-                rxrangeresp = (DynTagRangePacket*)rx_buffer;
+                rxrangeresp = (DynRangeRespPacket*)rx_buffer;
 
-                if(rxrangeresp->receiver == config.address && rxrangeresp->sender == anchorToRange){
+                if(rxrangeresp->receiver == config.address && rxrangeresp->sender == rangemsg.receiver){
                     uint32_t poll_tx_ts, resp_rx_ts, poll_rx_ts, resp_tx_ts;
                     uint32_t uint_rtd_resp;
                     int32_t rtd_init, rtd_resp;
@@ -265,11 +270,11 @@ public:
                     uint64_t rxms = millis();
 
                     /* Get timestamps embedded in response message. */
-                    uint_rtd_resp = rxrangeresp->;
+                    uint_rtd_resp = rxrangeresp->resp_delay;
                     uint32_t resp_systs;
 
                     uint32_t rxsystime = dwt_readrxtimestamphi32();
-                    sync_meshtime(rxmsg->synctime, rxsystime);
+                    sync_meshtime(txTime + rxrangeresp->synctime_delta, txTime);
 
                     /* Compute time of flight and distance, using clock offset ratio to correct for differing local and remote clock rates */
                     rtd_init = resp_rx_ts - poll_tx_ts;
@@ -283,15 +288,12 @@ public:
                     distances[target_tag_ix].consumed = false;
                     
                     // IMPORTANT: THIS IS DISABLED TO MAKE RANGING FASTER
-                    if (false && UWB_DEBUG)
+                    if (true || UWB_DEBUG)
                     {
                         Serial.print("= ");
                         Serial.print(target_tag_ix);
                         Serial.print(" ");
                         Serial.print((long)(distance * 100.0));
-                        Serial.print(" mesh ");
-                        Serial.print(txmsg.synctime / MS_TO_DWT_TIME);
-                        Serial.print(" ");
                         Serial.println(millis());
                     }
 
@@ -302,7 +304,6 @@ public:
                         // enable all leds
                         dwt_write32bitreg(GPIO_MODE_ID, (0b001 << 18) | (0b001 << 15) | (0b001 << 12) | (0b001 << 9) | (0b001 << 6) | (0b001 << 3) | (0b001 << 0));
                     }
-                    success = true;
                     Serial.print(".");
                 }else{
                     Serial.print("NM ");
@@ -311,15 +312,39 @@ public:
             }else{
                 Serial.println("FLNOK ");
             }
+            if(rxstatus & RDB_STATUS_RXFCG0_BIT_MASK) dwt_write8bitoffsetreg(
+            RDB_STATUS_ID, 0, RDB_STATUS_CLEAR_BUFF0_EVENTS);
+            else if(rxstatus & RDB_STATUS_RXFCG1_BIT_MASK) dwt_write8bitoffsetreg(
+            RDB_STATUS_ID, 0, RDB_STATUS_CLEAR_BUFF1_EVENTS);
+
+            dwt_signal_rx_buff_free();
         }else{
-            Serial.print(">RX error: ");
+            Serial.print(">SRRX error: ");
             Serial.print(status_reg, HEX);
+            uint8_t rxstatus = dwt_read8bitoffsetreg(RDB_STATUS_ID, 0);
+            PRINTVARHEX(rxstatus);
         }
+
+        uint8_t anchorToRange = lastAnchorIndex + 1;
+        if(anchorToRange >= DynMac::n_anchors) anchorToRange = 0;
+        while((anchorToRange % DynMac::n_anchors) != lastAnchorIndex){
+            uint8_t addr = 0xA1 + (anchorToRange % DynMac::n_anchors);
+            uint64_t timesince = synctime - anchorinfos[addr - 0xA1].lastRX;
+            uint32_t ts32ms = (uint32_t)(timesince / MS_TO_DWT_TIME);
+            if(timesince < 5 * 1000 * MS_TO_DWT_TIME){
+                break;
+            }
+            anchorToRange += 1;
+        }
+        lastAnchorIndex = anchorToRange % DynMac::n_anchors;
+        rangemsg.receiver = 0xA1 + lastAnchorIndex;
     }
 
     void beacon_listen()
     {
         uint32_t frame_len;
+        dwt_setrxtimeout(10 * 1000);
+
 
         if (!is_rx_active()){
             dwt_forcetrxoff();
@@ -344,7 +369,7 @@ public:
                 dwt_write32bitreg(SYS_TIME_ID, 0);
                 uint64_t synctime = ts_sync_base + rxsystime;
 
-                anchorinfos[rxbeacon->sender - 0xA0 - 1].lastRX = rxsystime;
+                anchorinfos[rxbeacon->sender - 0xA1].lastRX = synctime;
                 sync_meshtime(rxbeacon->synctime, rxsystime);
 
                 PRINTVARHEX(rxbeacon->sender);
@@ -362,7 +387,7 @@ public:
         }
         else if(status_reg != 0 && status_reg != 0x100) // ignore PHR receive
         {
-            Serial.println("RX error");
+            Serial.println("BLRX error");
             Serial.println(status_reg, HEX);
             dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_ALL_RX_ERR);
         }

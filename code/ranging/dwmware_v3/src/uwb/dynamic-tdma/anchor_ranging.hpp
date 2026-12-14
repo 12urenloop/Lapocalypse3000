@@ -51,9 +51,10 @@ constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
 
 inline constexpr auto idmap = ct::make_static_map(entries);
 
-AnchorPacket* rxmsg;
+DynTagRangePacket* rxtagrangemsg;
 
 BeaconPacket beaconmsg;
+DynRangeRespPacket rangerespmsg;
 class SSTWR_Responder : UWB_Common
 {
 public:
@@ -103,6 +104,8 @@ public:
         Serial.println(beaconmsg.sender, HEX);
 
         beaconmsg.sender = config.address;
+        rangerespmsg.sender = config.address;
+        rangerespmsg.msgtype = RangeResp;
     }
 
     void loop(){
@@ -197,17 +200,19 @@ public:
 
             /* A frame has been received, read it into the local buffer. */
             frame_len = dwt_read32bitreg(RX_FINFO_ID) & RXFLEN_MASK;
-            if (frame_len == sizeof(AnchorPacket) + DWT_FRAME_CRC_LEN)
+            if (frame_len == sizeof(DynTagRangePacket) + DWT_FRAME_CRC_LEN)
             {
                 // UART_puts("READ\r\n");
                 dwt_readrxdata(rx_buffer, frame_len, 0);
-                rxmsg = (AnchorPacket*)&rx_buffer;
+                rxtagrangemsg = (DynTagRangePacket*)&rx_buffer;
 
                 /* Check that the frame is a poll sent by "SS TWR initiator" example.
                  * As the sequence number field of the frame is not relevant, it is cleared to simplify the validation of the frame. */
-                if (rxmsg->receiver == config.address && rxmsg->msgtype == RangeInit) // if destination is our address
+                if (rxtagrangemsg->receiver == config.address) // if destination is our address
                 {
                     // UART_puts("CHECK\r\n");
+                    uint32_t rxsystime = dwt_readrxtimestamphi32();
+
 
                     /* Retrieve poll reception timestamp. */
                     poll_rx_ts = get_rx_timestamp_u64();
@@ -225,16 +230,21 @@ public:
                     /* Write all timestamps in the final message. See NOTE 8 below. */
                     // resp_msg_set_ts(&tx_resp_msg[RESP_MSG_POLL_RX_TS_IDX], poll_rx_ts);
                     // resp_msg_set_ts(&tx_resp_msg[RESP_MSG_RESP_TX_TS_IDX], resp_tx_ts);
-                    beaconmsg.resp_delay = (uint32_t)resptime;
-                    beaconmsg.synctime = ts_sync_base + resp_tx_time;
+                    rangerespmsg.resp_delay = (uint32_t)resptime;
+                    
+                    if(rxtagrangemsg->synctime < ts_sync_base + rxsystime){
+                        rangerespmsg.synctime_delta = (ts_sync_base + rxsystime) - rxtagrangemsg->synctime;
+                    }else{
+                        rangerespmsg.synctime_delta = 0;
+                    }
                     // resp_msg_set_ts(&tx_resp_msg[RESP_SYSTS_IDX], (uint32_t)0xF0F0);
                     
                     /* Write and send the response message. See NOTE 9 below. */
                     // tx_resp_msg[ALL_MSG_SN_IDX] = frame_seq_nb;
-                    beaconmsg.receiver = rxmsg->sender;  // receiver is the sender of the received packet
+                    rangerespmsg.receiver = rxtagrangemsg->sender;  // receiver is the sender of the received packet
                     // write_tx_frame(&beaconmsg, sizeof(beaconmsg));
-                    dwt_writetxdata(sizeof(beaconmsg), (uint8_t*)&beaconmsg, 0);   /* Zero offset in TX buffer. */
-                    dwt_writetxfctrl(sizeof(beaconmsg) + DWT_FRAME_CRC_LEN, 0, 1);            /* Zero offset in TX buffer, ranging. */
+                    dwt_writetxdata(sizeof(rangerespmsg), (uint8_t*)&rangerespmsg, 0);   /* Zero offset in TX buffer. */
+                    dwt_writetxfctrl(sizeof(rangerespmsg) + DWT_FRAME_CRC_LEN, 0, 1);            /* Zero offset in TX buffer, ranging. */
                     
                     ret = dwt_starttx(DWT_START_TX_DELAYED | DWT_RESPONSE_EXPECTED);
                     // Serial.print("B ");
@@ -274,9 +284,7 @@ public:
                     }
 
                     //syncing
-                    uint32_t rxsystime = dwt_readrxtimestamphi32();
-                    uint32_t systime = dwt_readsystimestamphi32();
-                    sync_meshtime(rxmsg->synctime, rxsystime);
+                    sync_meshtime(rxtagrangemsg->synctime, rxsystime);
                     Serial.print(". ");
                     
 
@@ -293,7 +301,7 @@ public:
                     // Serial.print("comparing to "); Serial.println(config.address, HEX);
                     // Serial.println();
                     Serial.print(">NM: ");
-                    Serial.println(rxmsg->receiver, HEX);
+                    Serial.println(rxtagrangemsg->receiver, HEX);
                 }
             }else{
                 Serial.print("FLNOK: ");

@@ -148,7 +148,7 @@ struct __attribute__((packed)) DynRangeRespPacket{
     uint8_t receiver;
     uint8_t msgtype;
     uint32_t resp_delay;
-    int32_t synctime_delta;
+    uint32_t synctime_delta; // only ever positive, if the clock on the reporter is behind, it reports zero
 };
 
 

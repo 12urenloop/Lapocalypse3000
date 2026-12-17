@@ -4,6 +4,9 @@
 // #include <Dw3000/src/dw3000.h>
 #include <boards.hpp>
 #include <Arduino.h>
+#if defined(ARDUINO_ARCH_ESP32)
+#include <SPI.h>
+#endif
 #include "types/taginfo.hpp"
 // #if BOARD==DWM3001C
 // #define Serial Serial1
@@ -208,6 +211,12 @@ class UWB_Common{
             while (1)
                 ;
         }
+
+#if defined(ARDUINO_ARCH_ESP32)
+        // Raise DW3000 fast SPI from the library's 8 MHz default to 20 MHz once PLL is locked (DW3000 supports up to 38 MHz)
+        extern SPISettings _fastSPI;
+        _fastSPI = SPISettings(20000000L, MSBFIRST, SPI_MODE0);
+#endif
 
         // Serial.print("XTRIM OTP: ");
         // uint32_t otpread[1] = {0xABABABAB};

@@ -8,7 +8,7 @@
 #endif
 
 #define RESP_RX_TIMEOUT_UUS 400
-#define POLL_RX_TO_RESP_TX_DLY_UUS 8
+#define POLL_RX_TO_RESP_TX_DLY_UUS 1650
 
 #define TARGET_XTAL_OFFSET_VALUE_PPM_MIN (2.0f)
 #define TARGET_XTAL_OFFSET_VALUE_PPM_MAX (4.0f)
@@ -193,9 +193,6 @@ public:
 
         if (status_reg & SYS_STATUS_RXFCG_BIT_MASK)
         {
-
-            /* Clear good RX frame event in the DW IC status register. */
-            dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK);
             // UART_puts("RECV\r\n");
 
             /* A frame has been received, read it into the local buffer. */
@@ -217,7 +214,7 @@ public:
                     poll_rx_ts = get_rx_timestamp_u64();
 
                     /* Compute response message transmission time. See NOTE 7 below. */
-                    resp_tx_time = ((poll_rx_ts >> 8) + (POLL_RX_TO_RESP_TX_DLY_UUS  * UUS_TO_DWT_TIME)); // (poll_rx_ts + (POLL_RX_TO_RESP_TX_DLY_UUS * UUS_TO_DWT_TIME)) >> 8;
+                    resp_tx_time = (poll_rx_ts + ((uint64_t)POLL_RX_TO_RESP_TX_DLY_UUS * UUS_TO_DWT_TIME)) >> 8;
                     dwt_setdelayedtrxtime(resp_tx_time);
 
                     /* Response TX timestamp is the transmission time we programmed plus the antenna delay. */
@@ -231,7 +228,7 @@ public:
                     // resp_msg_set_ts(&tx_resp_msg[RESP_MSG_RESP_TX_TS_IDX], resp_tx_ts);
                     rangerespmsg.resp_delay = (uint32_t)resptime;
                     
-                    uint32_t rxsystime = dwt_readrxtimestamphi32();
+                    uint32_t rxsystime = (uint32_t)(poll_rx_ts >> 8);
                     if(rxtagrangemsg->synctime < ts_sync_base + rxsystime){
                         rangerespmsg.synctime_delta = (ts_sync_base + rxsystime) - rxtagrangemsg->synctime;
                     }else{
@@ -246,7 +243,7 @@ public:
                     dwt_writetxdata(sizeof(rangerespmsg), (uint8_t*)&rangerespmsg, 0);   /* Zero offset in TX buffer. */
                     dwt_writetxfctrl(sizeof(rangerespmsg) + DWT_FRAME_CRC_LEN, 0, 1);            /* Zero offset in TX buffer, ranging. */
                     
-                    ret = dwt_starttx(DWT_START_TX_DELAYED | DWT_RESPONSE_EXPECTED);
+                    ret = dwt_starttx(DWT_START_TX_DELAYED);
                     PRINTVAR(rangerespmsg.resp_delay >> 8);
                     // Serial.print("B ");
                     // Serial.print((uint32_t)(ts_sync_base >> 32), HEX);
@@ -308,6 +305,7 @@ public:
                 Serial.print("FLNOK: ");
                 Serial.println(frame_len);
             }
+            dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK);
         }
         else if(status_reg & SYS_STATUS_RXFTO_BIT_MASK){
             // Serial.println();

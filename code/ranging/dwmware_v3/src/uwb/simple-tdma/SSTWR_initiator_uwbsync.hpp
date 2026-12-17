@@ -249,14 +249,19 @@ public:
                     distances[target_tag_ix].size ++;
                     distances[target_tag_ix].timestamp = (ts_sync_base + rxsystime) / MS_TO_DWT_TIME;
                     distances[target_tag_ix].consumed = false;
-                    
+                    Serial.println(tof * 1e9);
+                    Serial.print("  ");
+                    Serial.println(rtd_init);
+                    Serial.print("  ");
+                    Serial.println(rtd_resp);
+                    Serial.print("  ");
+                    Serial.println((long)(distance * 100.0));
                     // IMPORTANT: THIS IS DISABLED TO MAKE RANGING FASTER
                     if (false && UWB_DEBUG)
                     {
                         Serial.print("= ");
                         Serial.print(target_tag_ix);
                         Serial.print(" ");
-                        Serial.print((long)(distance * 100.0));
                         Serial.print(" mesh ");
                         Serial.print(txmsg.synctime / MS_TO_DWT_TIME);
                         Serial.print(" ");

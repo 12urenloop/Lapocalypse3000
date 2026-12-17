@@ -57,7 +57,7 @@ public:
 
     byte tagIDs[N_TAGS] = TAG_IDS; // array of size ntags
     TagState distances[N_TAGS];    // array of size ntags
-    unsigned short target_tag_ix;
+    unsigned short target_tag_ix = 0;
 
     struct Config
     {
@@ -79,6 +79,7 @@ public:
     uint64_t superframe_seq;
     uint32_t nextslot;
     uint8_t lastAnchorIndex = 0; // last index in anchorinfos ranged to
+    bool db_buf1 = false;      // tracks active DW3000 double-buffer index (starts at buffer 0)
 
 
     SSTWR_Initiator(Config config) : anchorConfig(config)
@@ -109,6 +110,8 @@ public:
         dwt_setrxtimeout(RESP_RX_TIMEOUT_UUS);
 
         dwt_setdblrxbuffmode(DBL_BUF_STATE_EN, DBL_BUF_MODE_AUTO);
+        dwt_configciadiag(DW_CIA_DIAG_LOG_MIN | DW_CIA_DIAG_LOG_ALL);
+        db_buf1 = false;
 
         unsigned int rx_timeout = 7000;
         dwt_write32bitreg(RX_FWTO_ID, rx_timeout);
@@ -190,12 +193,59 @@ public:
         return ((mySlots[slot / 8] >> (slot % 8)) & 0x01) == 1;
     }
 
+    bool hasActiveRxFrame(uint8_t rxstatus) const
+    {
+        return (rxstatus & (RDB_STATUS_RXFCG0_BIT_MASK | RDB_STATUS_RXFCG1_BIT_MASK)) != 0;
+    }
+
+    void syncDbBufferToStatus(uint8_t rxstatus)
+    {
+        if (db_buf1 && (rxstatus & RDB_STATUS_RXFCG1_BIT_MASK)) return;
+        if (!db_buf1 && (rxstatus & RDB_STATUS_RXFCG0_BIT_MASK)) return;
+        if ((rxstatus & RDB_STATUS_RXFCG0_BIT_MASK) || (rxstatus & RDB_STATUS_RXFCG1_BIT_MASK)) {
+            dwt_signal_rx_buff_free();
+            db_buf1 = !db_buf1;
+        }
+    }
+
+    uint32_t readDbRxFrameLen() const
+    {
+        uint16_t finfo16 = db_buf1
+            ? dwt_read16bitoffsetreg(INDIRECT_POINTER_B_ID, 0)
+            : dwt_read16bitoffsetreg(BUF0_RX_FINFO, 0);
+        return finfo16 & RXFLEN_MASK;
+    }
+
+    void readDbRxTimestamps(uint32_t &lo32, uint32_t &hi32) const
+    {
+        uint8_t ts[RX_TIME_RX_STAMP_LEN];
+        dwt_readrxtimestamp(ts);
+        lo32 = (uint32_t)ts[0] | ((uint32_t)ts[1] << 8) | ((uint32_t)ts[2] << 16) | ((uint32_t)ts[3] << 24);
+        hi32 = (uint32_t)ts[1] | ((uint32_t)ts[2] << 8) | ((uint32_t)ts[3] << 16) | ((uint32_t)ts[4] << 24);
+    }
+
+    void releaseDbRxBuffer()
+    {
+        dwt_write8bitoffsetreg(
+            RDB_STATUS_ID,
+            0,
+            db_buf1 ? RDB_STATUS_CLEAR_BUFF1_EVENTS : RDB_STATUS_CLEAR_BUFF0_EVENTS);
+        dwt_signal_rx_buff_free();
+        db_buf1 = !db_buf1;
+    }
+
     void rangeSlot(){
 
         dwt_setrxtimeout(80 * 1000);
 
         dwt_forcetrxoff(); // turn off TX/RX
-        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK); // reset status
+        // Drain any unread double-buffer frame from beacon_listen() before ranging so it isn't mistaken for a RangeResp
+        uint8_t pending_rx;
+        while (hasActiveRxFrame(pending_rx = dwt_read8bitoffsetreg(RDB_STATUS_ID, 0))) {
+            syncDbBufferToStatus(pending_rx);
+            releaseDbRxBuffer();
+        }
+        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK | SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR); // reset status
 
         uint64_t txTime = (superframe_seq * DynMac::superframe_duration_ticks) +  (nextslot * DynMac::slot_duration_ticks);
         if(txTime - synctime < DynMac::slot_duration_ticks / 20){
@@ -233,22 +283,19 @@ public:
         };
 
         /* We assume that the transmission is achieved correctly, poll for reception of a frame or error/timeout. See NOTE 8 below. */
-        while (!((status_reg = dwt_read32bitreg(SYS_STATUS_ID)) & (SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR)))
-        {
-        };
-
         uint8_t rxstatus;
         do{
             rxstatus = dwt_read8bitoffsetreg(RDB_STATUS_ID, 0);
             status_reg = dwt_read32bitreg(SYS_STATUS_ID);
-        }while(!((rxstatus & RDB_STATUS_RXFCG0_BIT_MASK) || (rxstatus & RDB_STATUS_RXFCG1_BIT_MASK)) &&
-                !(status_reg & (SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR)));
+        }while(!hasActiveRxFrame(rxstatus) &&
+                !(status_reg & (SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR)));
 
-        if ((rxstatus & RDB_STATUS_RXFCG0_BIT_MASK) || (rxstatus & RDB_STATUS_RXFCG1_BIT_MASK))
+        if (hasActiveRxFrame(rxstatus))
         {
+            syncDbBufferToStatus(rxstatus);
             /* Clear good RX frame event in the DW IC status register. */
             dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK);
-            uint32_t frame_len = dwt_read32bitreg(RX_FINFO_ID) & RXFLEN_MASK;
+            uint32_t frame_len = readDbRxFrameLen();
             if (frame_len == sizeof(DynRangeRespPacket) + DWT_FRAME_CRC_LEN)
             {
                 dwt_readrxdata(rx_buffer, frame_len, 0);
@@ -262,7 +309,8 @@ public:
 
                     /* Retrieve poll transmission and response reception timestamps. See NOTE 9 below. */
                     poll_tx_ts = dwt_readtxtimestamplo32();
-                    resp_rx_ts = dwt_readrxtimestamplo32();
+                    uint32_t rxsystime;
+                    readDbRxTimestamps(resp_rx_ts, rxsystime);
 
                     /* Read carrier integrator value and calculate clock offset ratio. See NOTE 11 below. */
                     clockOffsetRatio = ((float)dwt_readclockoffset()) / (uint32_t)(1 << 26);
@@ -273,14 +321,23 @@ public:
                     uint_rtd_resp = rxrangeresp->resp_delay;
                     uint32_t resp_systs;
 
-                    uint32_t rxsystime = dwt_readrxtimestamphi32();
+                    rtd_init = resp_rx_ts - poll_tx_ts;
+                    uint64_t resptime_us = (rtd_init >> 8) / UUS_TO_DWT_TIME;
+                    PRINTVAR((uint32_t)resptime_us);
+                    PRINTVAR(rxrangeresp->resp_delay >> 8);
+
                     sync_meshtime(txTime + rxrangeresp->synctime_delta, txTime);
 
                     /* Compute time of flight and distance, using clock offset ratio to correct for differing local and remote clock rates */
-                    rtd_init = resp_rx_ts - poll_tx_ts;
                     rtd_resp = uint_rtd_resp;
 
                     tof = ((rtd_init - rtd_resp * (1 - clockOffsetRatio)) / 2.0) * DWT_TIME_UNITS;
+                    PRINTVAR(clockOffsetRatio * 1e6);
+                    PRINTVAR(tof*1e9);
+                    PRINTVAR(tof * SPEED_OF_LIGHT);
+                    PRINTVAR(rtd_init * DWT_TIME_UNITS * 1e9);
+                    PRINTVAR(rtd_resp * DWT_TIME_UNITS * 1e9);
+                    PRINTVAR(((rtd_init - rtd_resp) / 2) * DWT_TIME_UNITS * 1e9);
                     distance = tof * SPEED_OF_LIGHT;
                     distances[target_tag_ix].distances[distances[target_tag_ix].size % DISTBUFSIZE] = distance;
                     distances[target_tag_ix].size ++;
@@ -294,6 +351,7 @@ public:
                         Serial.print(target_tag_ix);
                         Serial.print(" ");
                         Serial.print((long)(distance * 100.0));
+                        Serial.print(" ");
                         Serial.println(millis());
                     }
 
@@ -312,12 +370,7 @@ public:
             }else{
                 Serial.println("FLNOK ");
             }
-            if(rxstatus & RDB_STATUS_RXFCG0_BIT_MASK) dwt_write8bitoffsetreg(
-            RDB_STATUS_ID, 0, RDB_STATUS_CLEAR_BUFF0_EVENTS);
-            else if(rxstatus & RDB_STATUS_RXFCG1_BIT_MASK) dwt_write8bitoffsetreg(
-            RDB_STATUS_ID, 0, RDB_STATUS_CLEAR_BUFF1_EVENTS);
-
-            dwt_signal_rx_buff_free();
+            releaseDbRxBuffer();
         }else{
             Serial.print(">SRRX error: ");
             Serial.print(status_reg, HEX);
@@ -353,19 +406,21 @@ public:
         status_reg = dwt_read32bitreg(SYS_STATUS_ID);
         uint8_t rxstatus = dwt_read8bitoffsetreg(RDB_STATUS_ID, 0);
 
-        if ((rxstatus & RDB_STATUS_RXFCG0_BIT_MASK) || (rxstatus & RDB_STATUS_RXFCG1_BIT_MASK))
+        if (hasActiveRxFrame(rxstatus))
         {
+            syncDbBufferToStatus(rxstatus);
             /* Clear good RX frame event in the DW IC status register. */
             dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK);
 
             /* A frame has been received, read it into the local buffer. */
-            frame_len = dwt_read32bitreg(RX_FINFO_ID) & RXFLEN_MASK;
+            frame_len = readDbRxFrameLen();
             if (frame_len == sizeof(BeaconPacket) + DWT_FRAME_CRC_LEN)
             {
                 dwt_readrxdata(rx_buffer, frame_len, 0);
                 rxbeacon = (BeaconPacket *)&rx_buffer;
 
-                uint32_t rxsystime = dwt_readrxtimestamphi32();
+                uint32_t rxlo32, rxsystime;
+                readDbRxTimestamps(rxlo32, rxsystime);
                 dwt_write32bitreg(SYS_TIME_ID, 0);
                 uint64_t synctime = ts_sync_base + rxsystime;
 
@@ -375,20 +430,13 @@ public:
                 PRINTVARHEX(rxbeacon->sender);
             }
             
-            if(rxstatus & RDB_STATUS_RXFCG0_BIT_MASK) dwt_write8bitoffsetreg(
-            RDB_STATUS_ID, 0, RDB_STATUS_CLEAR_BUFF0_EVENTS);
-            else if(rxstatus & RDB_STATUS_RXFCG1_BIT_MASK) dwt_write8bitoffsetreg(
-            RDB_STATUS_ID, 0, RDB_STATUS_CLEAR_BUFF1_EVENTS);
-
-            dwt_signal_rx_buff_free();
+            releaseDbRxBuffer();
         }
         else if (status_reg & SYS_STATUS_RXFTO_BIT_MASK)
         {
         }
-        else if(status_reg != 0 && status_reg != 0x100) // ignore PHR receive
+        else if(status_reg & SYS_STATUS_ALL_RX_ERR)
         {
-            Serial.println("BLRX error");
-            Serial.println(status_reg, HEX);
             dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_ALL_RX_ERR);
         }
     }

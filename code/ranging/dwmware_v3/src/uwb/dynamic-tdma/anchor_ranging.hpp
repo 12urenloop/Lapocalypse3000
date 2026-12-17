@@ -211,7 +211,6 @@ public:
                 if (rxtagrangemsg->receiver == config.address) // if destination is our address
                 {
                     // UART_puts("CHECK\r\n");
-                    uint32_t rxsystime = dwt_readrxtimestamphi32();
 
 
                     /* Retrieve poll reception timestamp. */
@@ -232,6 +231,7 @@ public:
                     // resp_msg_set_ts(&tx_resp_msg[RESP_MSG_RESP_TX_TS_IDX], resp_tx_ts);
                     rangerespmsg.resp_delay = (uint32_t)resptime;
                     
+                    uint32_t rxsystime = dwt_readrxtimestamphi32();
                     if(rxtagrangemsg->synctime < ts_sync_base + rxsystime){
                         rangerespmsg.synctime_delta = (ts_sync_base + rxsystime) - rxtagrangemsg->synctime;
                     }else{
@@ -247,6 +247,7 @@ public:
                     dwt_writetxfctrl(sizeof(rangerespmsg) + DWT_FRAME_CRC_LEN, 0, 1);            /* Zero offset in TX buffer, ranging. */
                     
                     ret = dwt_starttx(DWT_START_TX_DELAYED | DWT_RESPONSE_EXPECTED);
+                    PRINTVAR(rangerespmsg.resp_delay >> 8);
                     // Serial.print("B ");
                     // Serial.print((uint32_t)(ts_sync_base >> 32), HEX);
                     // Serial.print((uint32_t)ts_sync_base, HEX);

@@ -253,6 +253,7 @@ public:
         inline static uint64_t txTime;
         inline static uint8_t rxstatus;
         inline static uint8_t receiver;
+        inline static bool rxExpected = false;
     };
 
     void handleRx(uint8_t rxstatus)
@@ -263,8 +264,9 @@ public:
             /* Clear good RX frame event in the DW IC status register. */
             dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK);
             uint32_t frame_len = readDbRxFrameLen();
-            if (rxState == RXState::RangeSlot && frame_len == sizeof(DynRangeRespPacket) + DWT_FRAME_CRC_LEN)
+            if (RangeSlot::rxExpected && frame_len == sizeof(DynRangeRespPacket) + DWT_FRAME_CRC_LEN)
             {
+                RangeSlot::rxExpected = false;
                 dwt_readrxdata(rx_buffer, frame_len, 0);
                 RangeSlot::rxrangeresp = (DynRangeRespPacket *)rx_buffer;
 
@@ -291,8 +293,6 @@ public:
 
                     rtd_init = resp_rx_ts - poll_tx_ts;
                     uint64_t resptime_us = (rtd_init >> 8) / UUS_TO_DWT_TIME;
-                    PRINTVAR((uint32_t)resptime_us);
-                    PRINTVAR(RangeSlot::rxrangeresp->resp_delay >> 8);
 
                     sync_meshtime(RangeSlot::txTime + RangeSlot::rxrangeresp->synctime_delta, RangeSlot::txTime);
 
@@ -300,12 +300,6 @@ public:
                     rtd_resp = uint_rtd_resp;
 
                     tof = ((rtd_init - rtd_resp * (1 - clockOffsetRatio)) / 2.0) * DWT_TIME_UNITS;
-                    PRINTVAR(clockOffsetRatio * 1e6);
-                    PRINTVAR(tof * 1e9);
-                    PRINTVAR(tof * SPEED_OF_LIGHT);
-                    PRINTVAR(rtd_init * DWT_TIME_UNITS * 1e9);
-                    PRINTVAR(rtd_resp * DWT_TIME_UNITS * 1e9);
-                    PRINTVAR(((rtd_init - rtd_resp) / 2) * DWT_TIME_UNITS * 1e9);
                     distance = tof * SPEED_OF_LIGHT;
                     distances[target_tag_ix].distances[distances[target_tag_ix].size % DISTBUFSIZE] = distance;
                     distances[target_tag_ix].size++;
@@ -315,12 +309,7 @@ public:
                     // IMPORTANT: THIS IS DISABLED TO MAKE RANGING FASTER
                     if (true || UWB_DEBUG)
                     {
-                        Serial.print("= ");
-                        Serial.print(target_tag_ix);
-                        Serial.print(" ");
-                        Serial.print((long)(distance * 100.0));
-                        Serial.print(" ");
-                        Serial.println(millis());
+                        PRINTVAR((long)(distance * 100.0));
                     }
 
                     if (!workingReceive)
@@ -431,6 +420,8 @@ public:
         {
         };
 
+        RangeSlot::rxExpected = true;
+
         /* We assume that the transmission is achieved correctly, poll for reception of a frame or error/timeout. See NOTE 8 below. */
         do
         {
@@ -450,6 +441,7 @@ public:
             uint8_t rxstatus = dwt_read8bitoffsetreg(RDB_STATUS_ID, 0);
             PRINTVARHEX(rxstatus);
         }
+        RangeSlot::rxExpected = false;
 
         
     }

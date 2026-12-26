@@ -78,6 +78,7 @@ public:
     uint32_t nextslot;
     uint8_t lastAnchorIndex = 0; // last index in anchorinfos ranged to
     bool db_buf1 = false;        // tracks active DW3000 double-buffer index (starts at buffer 0)
+    bool synced = false;         // stays RX-only until first valid anchor beacon is received
 
     enum RXState
     {
@@ -157,6 +158,9 @@ public:
             anchorinfos[i].lastRX = 0;
         }
 
+        synced = false;
+        Serial.println("[SYNC] tag waiting for beacon");
+
         // only disable RX led (green)
         // dwt_write32bitreg(GPIO_MODE_ID, (0b001 << 18) | (0b001 << 15) | (0b001 << 12) | (0b001 << 9) | (0b000 << 6) | (0b001 << 3) | (0b001 << 0));
     }
@@ -178,7 +182,7 @@ public:
 
         nextslot = (uint32_t)(synctime - (superframe_seq * DynMac::superframe_duration_ticks)) / DynMac::slot_duration_ticks + 1;
 
-        if (isMySlot(nextslot))
+        if (synced && isMySlot(nextslot))
         {
             rangeSlot();
         }
@@ -347,6 +351,12 @@ public:
             {
                 anchorinfos[rxbeacon->sender - 0xA1].lastRX = rx_synctime;
                 sync_meshtime(rxbeacon->synctime, rxsystime);
+                if (!synced)
+                {
+                    synced = true;
+                    Serial.print("[SYNC] tag synced via BCN A");
+                    Serial.println(rxbeacon->sender - 0xA0);
+                }
                 Serial.print("[BCN] A");
                 Serial.print(rxbeacon->sender - 0xA0);
                 Serial.print(" @");

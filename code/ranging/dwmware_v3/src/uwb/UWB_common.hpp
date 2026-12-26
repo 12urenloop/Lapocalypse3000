@@ -272,16 +272,14 @@ class UWB_Common{
     }
 
     void sync_meshtime(uint64_t fullts_rx, uint32_t systs_at_rx){
-        if(last_systime > systs_at_rx && (last_systime - systs_at_rx) > (1UL << 31)){
+        if(systs_at_rx < last_systime && (last_systime - systs_at_rx) > (1UL << 31)){
             ts_sync_base += (uint64_t{1} << 32);
+            last_systime = systs_at_rx;
             Serial.print("[SYNC] rollover(rx) t=");
             Serial.print((uint32_t)((ts_sync_base + systs_at_rx) / MS_TO_DWT_TIME));
             Serial.println("ms");
         }
         uint64_t my_fullts = ts_sync_base + systs_at_rx;
-        if((int32_t)(systs_at_rx - last_systime) > 0){
-            last_systime = systs_at_rx;
-        }
 
         if(fullts_rx > my_fullts && (fullts_rx - my_fullts < uint64_t{MS_TO_DWT_TIME} * 1000ULL * 60ULL * 60ULL * 24ULL)){
             uint64_t delta = fullts_rx - my_fullts;

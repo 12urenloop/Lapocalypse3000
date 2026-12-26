@@ -68,6 +68,12 @@ public:
     uint64_t resp_tx_ts;
     float trim_calc_val, offset_ppm_calc_val;
 
+    /* Initial sync state */
+    bool synced = false;
+    bool send_initial_beacon = false;
+    uint32_t boot_ms = 0;
+    uint32_t sync_wait_ms = 0;
+
     
 
 
@@ -105,20 +111,38 @@ public:
         beaconmsg.sender = config.address;
         rangerespmsg.sender = config.address;
         rangerespmsg.msgtype = RangeResp;
+
+        synced = false;
+        send_initial_beacon = false;
+        boot_ms = millis();
+        sync_wait_ms = DynMac::anchor_sync_wait_base_ms +
+                       (uint32_t)(config.address - 0xA1) * DynMac::anchor_sync_wait_step_ms;
+        Serial.print("[SYNC] anchor waiting ");
+        Serial.print(sync_wait_ms);
+        Serial.println("ms before beaconing");
     }
 
     void loop(){
         common_loop();
+        if (!synced && millis() - boot_ms >= sync_wait_ms) {
+            synced = true;
+            send_initial_beacon = true;
+            Serial.print("[SYNC] 0x");
+            Serial.print(config.address, HEX);
+            Serial.println(" bootstrap timeout -> synced (sending initial beacon)");
+        }
         SSTWR_respond();
         send_beacon();
     }
 
     void send_beacon(){
+        if (!synced) return;
+
         uint32_t systime = dwt_readsystimestamphi32();
         uint64_t synctime = ts_sync_base + systime;
         
         uint64_t superframe_seq = synctime / DynMac::superframe_duration_ticks;
-        if(superframe_seq % DynMac::n_anchors != (config.address - 0xA0 - 1)) return; // it's not our time to send a beacon
+        if(!send_initial_beacon && superframe_seq % DynMac::n_anchors != (config.address - 0xA0 - 1)) return; // it's not our time to send a beacon
 
         uint64_t nextBeaconTxTime = (superframe_seq + 1) * DynMac::superframe_duration_ticks;
         
@@ -168,6 +192,7 @@ public:
             }
         }
         dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK);
+        send_initial_beacon = false;
 
         Serial.print("[BCN] 0x");
         Serial.print(config.address, HEX);
@@ -289,11 +314,37 @@ public:
 
                     //syncing
                     sync_meshtime(rxtagrangemsg->synctime, rxsystime);
+                    if (!synced) {
+                        synced = true;
+                        send_initial_beacon = false;
+                        Serial.print("[SYNC] 0x");
+                        Serial.print(config.address, HEX);
+                        Serial.println(" synced via tag poll");
+                    }
                 }else{
                     // Poll addressed to a different anchor; ignore quietly to keep logs readable.
                 }
-            }else if (frame_len == sizeof(DynRangeRespPacket) + DWT_FRAME_CRC_LEN || frame_len == sizeof(BeaconPacket) + DWT_FRAME_CRC_LEN){
-                // Overheard another anchor's response or beacon; ignore.
+            }else if (frame_len == sizeof(BeaconPacket) + DWT_FRAME_CRC_LEN){
+                dwt_readrxdata(rx_buffer, frame_len, 0);
+                BeaconPacket* rxbeacon = (BeaconPacket*)&rx_buffer;
+                if (rxbeacon->msgtype == Beacon &&
+                    rxbeacon->sender >= 0xA1 &&
+                    rxbeacon->sender < 0xA1 + DynMac::n_anchors &&
+                    rxbeacon->sender != config.address) {
+                    uint64_t bcn_rx_ts = get_rx_timestamp_u64();
+                    uint32_t bcn_rxsystime = (uint32_t)(bcn_rx_ts >> 8);
+                    sync_meshtime(rxbeacon->synctime, bcn_rxsystime);
+                    if (!synced) {
+                        synced = true;
+                        send_initial_beacon = false;
+                        Serial.print("[SYNC] 0x");
+                        Serial.print(config.address, HEX);
+                        Serial.print(" synced via BCN A");
+                        Serial.println(rxbeacon->sender - 0xA0);
+                    }
+                }
+            }else if (frame_len == sizeof(DynRangeRespPacket) + DWT_FRAME_CRC_LEN){
+                // Overheard another anchor's response; ignore.
             }else{
                 Serial.print("[RX]  unexpected len=");
                 Serial.println(frame_len);

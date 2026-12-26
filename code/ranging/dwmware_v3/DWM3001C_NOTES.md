@@ -28,32 +28,40 @@ port. The separate **J20** connector is the nRF52833's native USB CDC interface
 and is deliberately not used for this console. Monitor:
 
 ```
-pio device monitor -e nrftag1dwm3001c          # picks the J-Link VCOM at 115200
+pio device monitor -p /dev/ttyACM0 -b 115200   # J-Link VCOM, 115200 8N1
 ```
 
 ## First bring-up on a factory board
 
 Factory firmware (Qorvo/Zephyr, no SoftDevice) must be replaced once. The J-Link
-must be the one connected to the J-Link USB connector.
+must be the one connected to the J-Link USB connector. Without this step the
+application at `0x27000` never runs and the serial monitor stays silent.
 
-1. Build the firmware:
+1. Build the firmware (`dwm3001ctag_dynamic` or `dwm3001ctag`):
    ```
-   pio run -e nrftag1dwm3001c
+   pio run -e dwm3001ctag_dynamic
    ```
-2. Mass-erase, program MBR + **SoftDevice S140 7.3.0** (from
-   `tools/softdevice/`, downloaded from the official Adafruit bootloader repo,
+2. Program MBR + **SoftDevice S140 7.3.0** (from `tools/softdevice/`,
    license file included) and, if already built, also the app:
    ```
-   pio run -e nrftag1dwm3001c -t flash_softdevice
+   pio run -e dwm3001ctag_dynamic -t flash_softdevice
    ```
 3. Afterwards, normal flashing of just the app works like on the feathers:
    ```
-   pio run -e nrftag1dwm3001c -t upload
+   pio run -e dwm3001ctag_dynamic -t upload
    ```
 
-The app is linked at 0x27000; `upload_protocol = jlink` was replaced by a
-custom runner (`loadfile`) that flashes the IntelHex at its linked addresses,
-so no offset juggling is needed.
+Both DWM envs register `uploader/dwm3001cdk_flash.py` via
+`extra_scripts = post:uploader/dwm3001cdk_flash.py`. It adds the
+`flash_softdevice` target and replaces PlatformIO's raw-binary `loadbin` upload
+script with a `loadfile` script, since the app is an IntelHex linked at
+`0x27000`.
+
+A new board has a unique Bluetooth MAC; tag MACs are mapped to UWB addresses in
+`src/uwb/dynamic-tdma/tag_ranging.hpp` (and
+`src/uwb/simple-tdma/SSTWR_responder_uwbsync.hpp` for simple-tdma). Add the
+board's MAC printed at boot (`BT address: ...`) to those tables, otherwise it
+falls back to `0xB0 + TAG_ID`. Current DWM3001C tag: `B95D7F07FC50` -> `0xB4`.
 
 ## XTAL trim
 
@@ -63,9 +71,10 @@ per device like on the feathers and add e.g. `-DXTALTRIM=xx` to this env.
 
 ## Environment variables
 
-`[env:nrftag1dwm3001c]` (and alias `[env:nrftag3001c]`) in `platformio.ini`:
+`[env:dwm3001ctag]` (simple-tdma) and `[env:dwm3001ctag_dynamic]`
+(dynamic-tdma) in `platformio.ini`:
 
-- `TAG_ID=1`, `INFOSTRING="DWM3001C1"` (matches the feather tags' pattern)
+- `TAG_ID=2`, `INFOSTRING="DWM3001C1"` (matches the feather tags' pattern)
 - `Serial` → `Serial1` remap is local to `src/boards.hpp`; do not make it a
   global `-DSerial=Serial1`, which would collide with TinyUSB's CDC declaration.
 - Aggressive optimization flags enabled (`-Ofast`, loop unrolling, aggressive inlining, frame-pointer omission, Cortex-M4 tuning, and function/loop alignment) for minimal latency in delayed UWB TX timing.

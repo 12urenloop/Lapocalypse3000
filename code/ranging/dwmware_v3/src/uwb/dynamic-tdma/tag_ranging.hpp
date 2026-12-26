@@ -18,6 +18,10 @@
 #define ANCHOR_ID 0x0
 #endif
 
+#ifndef TAG_ID
+#define TAG_ID 1
+#endif
+
 #include "uwb/ranging_types.hpp"
 #include "util/static_map.hpp"
 #include "uwb/dynamic-tdma/config.hpp"
@@ -28,6 +32,7 @@ constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
     {0xEDA70CC27E5, 0xB1},
     {0x36EED12781C5, 0xB2},
     {0x45D43AA59735, 0xB3},
+    {0xB95D7F07FC50, 0xB4},
 };
 
 inline constexpr auto idmap = ct::make_static_map(entries);
@@ -136,7 +141,7 @@ public:
             Serial.print("could not find address for MAC ");
             Serial.print((uint32_t)(wifimac >> 32), HEX);
             Serial.println((uint32_t)wifimac, HEX);
-            UWB_Common::config.address = 0xA0 + ANCHOR_ID;
+            UWB_Common::config.address = 0xB0 + TAG_ID;
         }
         else
         {

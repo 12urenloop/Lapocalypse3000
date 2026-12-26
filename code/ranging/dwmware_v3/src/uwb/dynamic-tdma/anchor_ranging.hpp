@@ -89,18 +89,17 @@ public:
         // trim_calc_val = (TARGET_XTAL_OFFSET_VALUE_PPM_MAX + TARGET_XTAL_OFFSET_VALUE_PPM_MIN) / 2;
         // offset_ppm_calc_val = CLOCK_OFFSET_PPM_TO_RATIO * 1e6;
 
-        beaconmsg.msgtype = RangeResp;
+        beaconmsg.msgtype = Beacon;
 
         auto addresslookup = idmap.find(getDeviceAddress());
         if(addresslookup == nullptr){
-            Serial.println("could not find address for MAC ");
-            // Serial.println(getDeviceAddress(), HEX);
+            Serial.println("[INIT] ERROR: could not find address for MAC");
             delay(10000);
             //this just crashes the firmware for now
         }
         config.address = *addresslookup;
         beaconmsg.sender = config.address;
-        Serial.print("set address to ");
+        Serial.print("[INIT] anchor address=0x");
         Serial.println(beaconmsg.sender, HEX);
 
         beaconmsg.sender = config.address;
@@ -115,10 +114,7 @@ public:
     }
 
     void send_beacon(){
-        dwt_forcetrxoff(); // turn off RX before sending beacon
-        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK); // reset status
         uint32_t systime = dwt_readsystimestamphi32();
-        dwt_write32bitreg(SYS_TIME_ID, 0);
         uint64_t synctime = ts_sync_base + systime;
         
         uint64_t superframe_seq = synctime / DynMac::superframe_duration_ticks;
@@ -126,48 +122,57 @@ public:
 
         uint64_t nextBeaconTxTime = (superframe_seq + 1) * DynMac::superframe_duration_ticks;
         
-        if(nextBeaconTxTime - synctime > 15 * DynMac::slot_duration_ticks) //too soon to prepare beacon send already, listen meanwhile
-        {
-            // Serial.print("BSOON: ");
-            // PRINTVAR(systime / MS_TO_DWT_TIME);
-            // PRINTVAR(ts_sync_base / MS_TO_DWT_TIME);
-            // PRINTVAR(synctime / MS_TO_DWT_TIME);
-            // PRINTVAR(superframe_seq);
-            // PRINTVAR(nextBeaconTxTime / MS_TO_DWT_TIME);
-            // PRINTVAR((nextBeaconTxTime - synctime) / MS_TO_DWT_TIME);
+        // Wait until shortly before the beacon slot so we keep listening for ranging polls.
+        if(nextBeaconTxTime - synctime > 2 * DynMac::slot_duration_ticks)
             return;
-        }
+        if (nextBeaconTxTime < synctime + MS_TO_DWT_TIME * 2)
+            return; // past deadline
+
+        dwt_forcetrxoff(); // turn off RX before sending beacon
+        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK); // reset status
+
         beaconmsg.synctime = nextBeaconTxTime;
         dwt_writetxdata(sizeof(beaconmsg), (uint8_t*)&beaconmsg, 0);   /* Zero offset in TX buffer. */
         dwt_writetxfctrl(sizeof(beaconmsg) + DWT_FRAME_CRC_LEN, 0, 1); 
-        if (nextBeaconTxTime < synctime + MS_TO_DWT_TIME * 2) return; //past deadline
 
         //schedule send, taking possible rollover into account
         if(nextBeaconTxTime - ts_sync_base <= UINT32_MAX)
             dwt_setdelayedtrxtime(nextBeaconTxTime - ts_sync_base);
         else{
             dwt_setdelayedtrxtime(nextBeaconTxTime - ts_sync_base - (1ULL << 32));
-            Serial.println("NRTX");
         }
 
         dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK);
         int ret = dwt_starttx(DWT_START_TX_DELAYED);
-        Serial.print("B ");
 
         if (ret != 0)
         {
-            Serial.print("Beacon SEND FAILED, send result =");
+            Serial.print("[BCN] 0x");
+            Serial.print(config.address, HEX);
+            Serial.print(" FAIL ret=");
             Serial.println(ret);
-            delay(100);
             return;
         }
 
-        /* Poll DW IC until TX frame sent event set. See NOTE 6 below. */
+        /* Poll DW IC until TX frame sent event set. */
+        uint32_t tx_start_ms = millis();
         while (!(status_reg = dwt_read32bitreg(SYS_STATUS_ID) & SYS_STATUS_TXFRS_BIT_MASK))
         {
-        };
+            if (millis() - tx_start_ms > 50)
+            {
+                dwt_forcetrxoff();
+                Serial.print("[BCN] 0x");
+                Serial.print(config.address, HEX);
+                Serial.println(" TX timeout");
+                return;
+            }
+        }
         dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK);
 
+        Serial.print("[BCN] 0x");
+        Serial.print(config.address, HEX);
+        Serial.print(" sf=");
+        Serial.println((uint32_t)(superframe_seq + 1));
     }
 
     void SSTWR_respond(){
@@ -178,15 +183,19 @@ public:
         uint32_t resp_tx_time;
         unsigned long startms = millis();
 
+        dwt_forcetrxoff();
+        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR);
         dwt_setrxtimeout(9 * 1000);
         
-        /* Poll for reception of a frame or error/timeout. See NOTE 6 below. */
+        /* Poll for reception of a frame or error/timeout. */
         dwt_rxenable(DWT_START_RX_IMMEDIATE);
         while (!((status_reg = dwt_read32bitreg(SYS_STATUS_ID)) & (SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_ERR | SYS_STATUS_RXFTO_BIT_MASK)))
         { 
             if(iters % 1000 == 0 && millis() - startms >= 1000){
-                Serial.println("spinlock timeout");
-                break;
+                Serial.println("[RX]  spinlock timeout");
+                dwt_forcetrxoff();
+                dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR);
+                return;
             }
             iters ++;
         };
@@ -244,76 +253,59 @@ public:
                     dwt_writetxfctrl(sizeof(rangerespmsg) + DWT_FRAME_CRC_LEN, 0, 1);            /* Zero offset in TX buffer, ranging. */
                     
                     ret = dwt_starttx(DWT_START_TX_DELAYED);
-                    PRINTVAR(rangerespmsg.resp_delay >> 8);
-                    // Serial.print("B ");
-                    // Serial.print((uint32_t)(ts_sync_base >> 32), HEX);
-                    // Serial.print((uint32_t)ts_sync_base, HEX);
 
-                    // Serial.print(" S ");
-                    // Serial.print(resp_tx_time, HEX);
-
-                    // Serial.print(" | ");
-
-                    // Serial.print((uint32_t)(beaconmsg.synctime >> 32), HEX);
-                    // Serial.print((uint32_t)(beaconmsg.synctime), HEX);
-                    // Serial.println();
-
-                    /* If dwt_starttx() returns an error, abandon this ranging exchange and proceed to the next one. See NOTE 10 below. */
+                    /* If dwt_starttx() returns an error, abandon this ranging exchange and proceed to the next one. */
                     if (ret == DWT_SUCCESS)
                     {
-                        // UART_puts("SENT\r\n");
-                        /* Poll DW IC until TX frame sent event set. See NOTE 6 below. */
+                        /* Poll DW IC until TX frame sent event set. */
                         while (!(dwt_read32bitreg(SYS_STATUS_ID) & SYS_STATUS_TXFRS_BIT_MASK))
                         { };
                         
                         /* Clear TXFRS event. */
                         dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK);
                         
-                        /* Increment frame sequence number after transmission of the poll message (modulo 256). */
+                        /* Increment frame sequence number after transmission. */
                         frame_seq_nb++;
+
+                        Serial.print("[RSP] to=0x");
+                        Serial.print(rangerespmsg.receiver, HEX);
+                        Serial.print(" delay=");
+                        Serial.print(rangerespmsg.resp_delay >> 8);
+                        Serial.print(" dt=");
+                        Serial.println(rangerespmsg.synctime_delta);
                     }else{
                         dwt_writefastCMD(CMD_TXRXOFF);
 
-                        Serial.print("TX FAILED: "); Serial.println(ret);
-                        Serial.print("SYS: "); Serial.println(dwt_read32bitreg(SYS_STATE_LO_ID), HEX);
-                        uint16_t checkTxOK = dwt_read8bitoffsetreg(SYS_STATUS_ID, 3); // Read at offset 3 to get the upper 2 bytes out of 5
-                        Serial.print("ID3: "); Serial.println(checkTxOK, HEX);
-                        Serial.print("TXOK: "); Serial.println((checkTxOK & (SYS_STATUS_HPDWARN_BIT_MASK>>24)), HEX);
+                        uint16_t checkTxOK = dwt_read8bitoffsetreg(SYS_STATUS_ID, 3);
+                        Serial.print("[RSP] FAIL to=0x");
+                        Serial.print(rangerespmsg.receiver, HEX);
+                        Serial.print(" ret=");
+                        Serial.print(ret);
+                        Serial.print(" sys=0x");
+                        Serial.print(dwt_read32bitreg(SYS_STATE_LO_ID), HEX);
+                        Serial.print(" hpd=0x");
+                        Serial.println((checkTxOK & (SYS_STATUS_HPDWARN_BIT_MASK>>24)), HEX);
                     }
 
                     //syncing
                     sync_meshtime(rxtagrangemsg->synctime, rxsystime);
-                    Serial.print(". ");
-                    
-
                 }else{
-                    // Serial.print(">no match, from: ");
-                    // Serial.print(rxmsg->receiver);
-                    // Serial.print(", type: ");
-                    // Serial.print(rxmsg->msgtype);
-                    // Serial.print("rx_buffer: ");
-                    // for (int i = 0; i < frame_len; i++) {
-                    //     Serial.print(rx_buffer[i], HEX);
-                    //     Serial.print(" ");
-                    // }
-                    // Serial.print("comparing to "); Serial.println(config.address, HEX);
-                    // Serial.println();
-                    Serial.print(">NM: ");
-                    Serial.println(rxtagrangemsg->receiver, HEX);
+                    // Poll addressed to a different anchor; ignore quietly to keep logs readable.
                 }
+            }else if (frame_len == sizeof(DynRangeRespPacket) + DWT_FRAME_CRC_LEN || frame_len == sizeof(BeaconPacket) + DWT_FRAME_CRC_LEN){
+                // Overheard another anchor's response or beacon; ignore.
             }else{
-                Serial.print("FLNOK: ");
+                Serial.print("[RX]  unexpected len=");
                 Serial.println(frame_len);
             }
             dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK);
         }
         else if(status_reg & SYS_STATUS_RXFTO_BIT_MASK){
-            // Serial.println();
-            // Serial.println("TO");
+            dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFTO_BIT_MASK);
         }
         else
         {
-            Serial.println("RX error");
+            Serial.print("[RX]  err sys=0x");
             Serial.println(status_reg, HEX);
             dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_ALL_RX_ERR);
         }

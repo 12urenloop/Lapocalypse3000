@@ -160,6 +160,7 @@ struct __attribute__((packed)) DynRangeRespPacket{
 enum MsgType{
     RangeInit = 0,
     RangeResp = 1,
+    Beacon = 2,
 };
 
 class UWB_Common{
@@ -261,57 +262,38 @@ class UWB_Common{
     void common_loop(){
         // keep track of UWB module system time rollovers
         uint32_t systime = dwt_readsystimestamphi32();
-        dwt_write32bitreg(SYS_TIME_ID, 0);
-        // uint32_t synctime = systime + uwb_sync_offset;
-        if(last_systime > systime){
-            ts_sync_base += (uint64_t{1} << 32); // right?
-            Serial.print("RLO: ");
-            Serial.print((uint32_t)((ts_sync_base + systime) / MS_TO_DWT_TIME / 100), HEX);
-            Serial.print(" ");
-            Serial.println((uint32_t)((ts_sync_base + systime) / MS_TO_DWT_TIME / 100));
-            // Serial.print("ROLLOVER: ");
-            // Serial.print(systime);
-            // Serial.print(" < ");
-            // Serial.print(last_systime);
-            // Serial.print(", now: ");
-            // Serial.print(static_cast<unsigned long>((ts_sync_base + systime) / MS_TO_DWT_TIME));
-            // Serial.print("\n");
+        if(last_systime > systime && (last_systime - systime) > (1UL << 31)){
+            ts_sync_base += (uint64_t{1} << 32);
+            Serial.print("[SYNC] rollover t=");
+            Serial.print((uint32_t)((ts_sync_base + systime) / MS_TO_DWT_TIME));
+            Serial.println("ms");
         }
         last_systime = systime;
     }
 
     void sync_meshtime(uint64_t fullts_rx, uint32_t systs_at_rx){
-        if(last_systime > systs_at_rx){
-            ts_sync_base += (uint64_t{1} << 32); // right?
-            Serial.print("RO SY: ");
-            Serial.print((uint32_t)((ts_sync_base + systs_at_rx) / MS_TO_DWT_TIME / 100), HEX);
-            Serial.print(" ");
-            Serial.println((uint32_t)((ts_sync_base + systs_at_rx) / MS_TO_DWT_TIME / 100));
-            // Serial.print("ROLLOVER: ");
-            // Serial.print(systs_at_rx);
-            // Serial.print(" < ");
-            // Serial.print(last_systime);
-            // Serial.print(", now: ");
-            // Serial.print(static_cast<unsigned long>((ts_sync_base + systs_at_rx) / MS_TO_DWT_TIME));
-            // Serial.print("\n");
+        if(last_systime > systs_at_rx && (last_systime - systs_at_rx) > (1UL << 31)){
+            ts_sync_base += (uint64_t{1} << 32);
+            Serial.print("[SYNC] rollover(rx) t=");
+            Serial.print((uint32_t)((ts_sync_base + systs_at_rx) / MS_TO_DWT_TIME));
+            Serial.println("ms");
         }
         uint64_t my_fullts = ts_sync_base + systs_at_rx;
-        last_systime = systs_at_rx;
-
-        if(fullts_rx > my_fullts && (fullts_rx - my_fullts < uint64_t{MS_TO_DWT_TIME} * 1000ULL * 60ULL * 60ULL * 24ULL)){
-            ts_sync_base = fullts_rx - systs_at_rx;
-            Serial.print("SY: ");
-            Serial.print((uint32_t)((ts_sync_base + systs_at_rx) / MS_TO_DWT_TIME / 100), HEX);
-            Serial.print(" ");
-            Serial.println((uint32_t)((ts_sync_base + systs_at_rx) / MS_TO_DWT_TIME / 100));
-            // Serial.print("SYNC HEX: ");
-            // Serial.print(static_cast<unsigned long>(fullts_rx / MS_TO_DWT_TIME));
-            // Serial.print(" > ");
-            // Serial.print(static_cast<unsigned long>(my_fullts / MS_TO_DWT_TIME));
-            // Serial.print("\n");
+        if((int32_t)(systs_at_rx - last_systime) > 0){
+            last_systime = systs_at_rx;
         }
 
-        // if(ts_sync_base > )
+        if(fullts_rx > my_fullts && (fullts_rx - my_fullts < uint64_t{MS_TO_DWT_TIME} * 1000ULL * 60ULL * 60ULL * 24ULL)){
+            uint64_t delta = fullts_rx - my_fullts;
+            ts_sync_base = fullts_rx - systs_at_rx;
+            if(delta >= MS_TO_DWT_TIME){
+                Serial.print("[SYNC] +");
+                Serial.print((uint32_t)(delta / MS_TO_DWT_TIME));
+                Serial.print("ms -> t=");
+                Serial.print((uint32_t)((ts_sync_base + systs_at_rx) / MS_TO_DWT_TIME));
+                Serial.println("ms");
+            }
+        }
     }
 
     void LEDBlinkBlocking(){

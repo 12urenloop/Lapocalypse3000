@@ -13,6 +13,9 @@ namespace DynMac{
     constexpr uint32_t n_slots = 50;
     constexpr uint64_t superframe_duration_ticks = slot_duration_ticks * n_slots;
     constexpr uint32_t superframe_duration_ms = superframe_duration_ticks / MS_TO_DWT_TIME;
+    constexpr uint8_t slot_bitmap_bytes = (n_slots + 7) / 8;
+    constexpr uint32_t slot_used_window_superframes = 3;
+    constexpr uint64_t slot_used_window_ticks = slot_used_window_superframes * superframe_duration_ticks;
     constexpr uint32_t anchor_sync_wait_base_ms = n_anchors * superframe_duration_ms + 200;
     constexpr uint32_t anchor_sync_wait_step_ms = superframe_duration_ms + 200;
 }

@@ -110,6 +110,21 @@ public:
         return slot < DynMac::n_slots ? tagSlots[slot].lastRX : 0;
     }
 
+    // Populate beacon slot-usage bitmap: slots used within the last
+    // slot_used_window_superframes superframe durations relative to `now`.
+    void fillSlotBitmap(uint64_t now)
+    {
+        for (uint8_t i = 0; i < DynMac::slot_bitmap_bytes; i++)
+            beaconmsg.slots_used[i] = 0;
+        for (uint8_t slot = 0; slot < DynMac::n_slots; slot++) {
+            uint64_t last = tagSlots[slot].lastRX;
+            if (last == 0 || now < last)
+                continue;
+            if (now - last < DynMac::slot_used_window_ticks)
+                beaconmsg.slots_used[slot / 8] |= (uint8_t)(1u << (slot % 8));
+        }
+    }
+
 
     void setup()
     {
@@ -188,6 +203,7 @@ public:
         dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK | SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR); // reset status
 
         beaconmsg.synctime = nextBeaconTxTime;
+        fillSlotBitmap(nextBeaconTxTime);
         dwt_writetxdata(sizeof(beaconmsg), (uint8_t*)&beaconmsg, 0);   /* Zero offset in TX buffer. */
         dwt_writetxfctrl(sizeof(beaconmsg) + DWT_FRAME_CRC_LEN, 0, 1); 
 

@@ -8,6 +8,7 @@
 #include <SPI.h>
 #endif
 #include "types/taginfo.hpp"
+#include "dynamic-tdma/config.hpp"
 // #if BOARD==DWM3001C
 // #define Serial Serial1
 // #endif
@@ -136,6 +137,7 @@ struct __attribute__((packed)) BeaconPacket{
     uint8_t msgtype;
     uint16_t seq;
     uint64_t synctime;
+    uint8_t slots_used[DynMac::slot_bitmap_bytes]; // bit s set: slot s in use recently
 };
 
 struct __attribute__((packed)) DynTagRangePacket{

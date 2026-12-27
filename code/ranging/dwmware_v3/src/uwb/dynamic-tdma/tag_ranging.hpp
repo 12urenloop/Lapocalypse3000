@@ -78,11 +78,18 @@ public:
     uint32_t failedTXs = 0;
 
     uint8_t mySlots[DynMac::n_slots / 8 + 1];
+    /* Slot usage inferred from anchor beacons; lastRX is the beacon RX mesh time. */
+    TagSlotInfo tagSlots[DynMac::n_slots];
     uint64_t synctime;
     uint64_t superframe_seq;
     uint32_t nextslot;
     uint8_t lastAnchorIndex = 0; // last index in anchorinfos ranged to
     bool synced = false;         // stays RX-only until first valid anchor beacon is received
+    uint32_t lastSlotReportMs = 0;
+
+#ifndef SLOT_REPORT_INTERVAL_MS
+#define SLOT_REPORT_INTERVAL_MS 1000
+#endif
 
     enum RXState
     {
@@ -190,11 +197,54 @@ public:
         }
 
         beacon_listen();
+
+        if (millis() - lastSlotReportMs >= SLOT_REPORT_INTERVAL_MS)
+        {
+            lastSlotReportMs = millis();
+            printSlotUsage(ts_sync_base + dwt_readsystimestamphi32());
+        }
+    }
+
+    // One char per slot: 'X' = this tag's slot, '#' = recently used by another
+    // tag (from beacon bitmaps), '0' = unused.
+    void printSlotUsage(uint64_t now)
+    {
+        char usage[DynMac::n_slots + 1];
+        for (uint8_t slot = 0; slot < DynMac::n_slots; slot++)
+        {
+            char c = '0';
+            if (isMySlot(slot))
+            {
+                c = 'X';
+            }
+            else
+            {
+                uint64_t last = tagSlots[slot].lastRX;
+                if (last != 0 && now >= last && now - last < DynMac::slot_used_window_ticks)
+                    c = '#';
+            }
+            usage[slot] = c;
+        }
+        usage[DynMac::n_slots] = '\0';
+        Serial.print("[SLOTS] ");
+        Serial.println(usage);
     }
 
     bool isMySlot(uint32_t slot)
     {
         return ((mySlots[slot / 8] >> (slot % 8)) & 0x01) == 1;
+    }
+
+    // Merge a beacon's slot-usage bitmap into our table. Beacons carry no tag
+    // identity, so `tag` stays 0; `lastRX` is the beacon reception mesh time.
+    void recordSlotBitmap(const uint8_t *bitmap, uint64_t rx_time)
+    {
+        for (uint8_t slot = 0; slot < DynMac::n_slots; slot++) {
+            if (bitmap[slot / 8] & (1u << (slot % 8))) {
+                tagSlots[slot].lastRX = rx_time;
+                tagSlots[slot].tag = 0;
+            }
+        }
     }
 
     struct RangeSlot
@@ -319,8 +369,10 @@ public:
 
             if (rxbeacon->sender >= 0xA1 && rxbeacon->sender < 0xA1 + DynMac::n_anchors)
             {
-                anchorinfos[rxbeacon->sender - 0xA1].lastRX = rx_synctime;
                 sync_meshtime(rxbeacon->synctime, rxsystime);
+                rx_synctime = ts_sync_base + rxsystime;
+                anchorinfos[rxbeacon->sender - 0xA1].lastRX = rx_synctime;
+                recordSlotBitmap(rxbeacon->slots_used, rx_synctime);
                 if (!synced)
                 {
                     synced = true;
@@ -341,8 +393,8 @@ public:
         }
         else
         {
-            Serial.print("[RX]  unexpected len=");
-            Serial.println(frame_len);
+            // Serial.print("[RX]  unexpected len=");
+            // Serial.println(frame_len);
         }
         releaseDbRxBuffer();
     }

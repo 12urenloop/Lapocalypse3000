@@ -83,8 +83,6 @@ public:
     uint64_t synctime;
     uint64_t superframe_seq;
     uint64_t lastExpiryCheckSuperframe = UINT64_MAX;
-    uint64_t lastWarmupSuperframe = UINT64_MAX;
-    uint64_t lastGoodRxSynctime = 0;
     uint32_t nextslot;
     uint8_t lastAnchorIndex = 0; // last index in anchorinfos ranged to
     bool synced = false;         // stays RX-only until first valid anchor beacon is received
@@ -197,32 +195,6 @@ public:
 
         nextslot = (uint32_t)(synctime - (superframe_seq * DynMac::superframe_duration_ticks)) / DynMac::slot_duration_ticks + 1;
 
-        if (synced && !isMySlot(nextslot) && lastWarmupSuperframe != superframe_seq)
-        {
-            uint8_t first = 0xFF;
-            for (uint8_t s = 0; s < DynMac::n_slots; s++)
-            {
-                if (isMySlot(s))
-                {
-                    first = s;
-                    break;
-                }
-            }
-            // Only warm up when there has been a long silent RX gap (no good frame).
-            // Avoid disrupting slots where we are actively receiving other tags.
-            const uint64_t warmup_gap_ticks = 100ULL * MS_TO_DWT_TIME;
-            bool long_gap = (lastGoodRxSynctime == 0) || (synctime < lastGoodRxSynctime) || ((synctime - lastGoodRxSynctime) > warmup_gap_ticks);
-            if (long_gap && first != 0xFF && first > 0 && nextslot == (uint32_t)first - 1)
-            {
-                lastWarmupSuperframe = superframe_seq;
-                dwt_forcetrxoff();
-                drainDbRxBuffers();
-                dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR);
-                dwt_setrxtimeout(500 * 1000);
-                dwt_rxenable(DWT_START_RX_IMMEDIATE);
-            }
-        }
-
         if (synced && isMySlot(nextslot))
         {
             rangeSlot();
@@ -304,7 +276,6 @@ public:
             releaseDbRxBuffer();
             return;
         }
-        lastGoodRxSynctime = ts_sync_base + dwt_readsystimestamphi32();
         /* Clear good RX frame event in the DW IC status register. */
         dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK);
         uint32_t frame_len = readDbRxFrameLen();

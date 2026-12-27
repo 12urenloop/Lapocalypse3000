@@ -50,6 +50,9 @@ application at `0x27000` never runs and the serial monitor stays silent.
    ```
    pio run -e dwm3001ctag_dynamic -t upload
    ```
+   With multiple CDKs connected, pass `--upload-port /dev/ttyACM0` (or rely on
+   the env's `monitor_port`). The helper resolves the J-Link serial for that tty
+   and adds `-SelectEmuBySN` automatically.
 
 Both DWM envs register `uploader/dwm3001cdk_flash.py` via
 `extra_scripts = post:uploader/dwm3001cdk_flash.py`. It adds the

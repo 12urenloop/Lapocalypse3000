@@ -30,9 +30,9 @@ inline constexpr size_t tag_count = N_TAGS;
 
 constexpr ct::Entry<uint64_t, uint8_t> entries[] = {
     {0xEDA70CC27E5, 0xB1},
-    {0x36EED12781C5, 0xB2},
-    {0x45D43AA59735, 0xB3},
-    {0xB95D7F07FC50, 0xB4},
+    {0xB95D7F07FC50, 0xB2},
+    {0x36EED12781C5, 0xB3},
+    {0x45D43AA59735, 0xB4},
 };
 
 inline constexpr auto idmap = ct::make_static_map(entries);

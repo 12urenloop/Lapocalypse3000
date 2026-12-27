@@ -54,3 +54,9 @@ Results:
   [RNG] sf=9694 sl=39 A4: 48 cm
   ```
 - Initial bring-up command for any future factory-fresh DWM3001C board: run `-t flash_softdevice` once, then normal `-t upload`.
+
+## Follow-up: Multiple J-Links on the bench
+- Plugging in a second CDK added a second J-Link probe (`760226808` on `/dev/ttyACM1`); the original tag is `760226860` on `/dev/ttyACM0`.
+- `pio run -e dwm3001ctag_dynamic -t upload` then failed with `J-Link connection not established... FAILED: Cannot connect to the probe/programmer.` because JLinkExe cannot auto-select among multiple probes.
+- `uploader/dwm3001cdk_flash.py` now resolves the J-Link serial from `--upload-port` (or `monitor_port` fallback) via sysfs/udev and appends `-SelectEmuBySN <serial>` to `UPLOADERFLAGS` for both `upload` and `flash_softdevice`.
+- Verified: `pio run -e dwm3001ctag_dynamic -t upload` (default `/dev/ttyACM0`) and with `--upload-port /dev/ttyACM0` both select probe S/N `760226860` and flash successfully.

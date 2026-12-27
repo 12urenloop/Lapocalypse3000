@@ -30,3 +30,12 @@ struct AnchorInfo{
         }
     }
 };
+
+// Anchor-side slot usage table: one flat entry per superframe slot for O(1)
+// lookup/update. `lastRX` is the mesh time (DWT ticks) the slot was last used.
+struct TagSlotInfo{
+    uint64_t lastRX;
+    uint8_t tag; // tag short address, 0 = never used
+
+    TagSlotInfo() : lastRX(0), tag(0) {}
+};

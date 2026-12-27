@@ -68,6 +68,9 @@ public:
     uint64_t resp_tx_ts;
     float trim_calc_val, offset_ppm_calc_val;
 
+    /* Which tag was last seen in each superframe slot, and when (mesh ticks). */
+    TagSlotInfo tagSlots[DynMac::n_slots];
+
     /* Initial sync state */
     bool synced = false;
     bool send_initial_beacon = false;
@@ -79,6 +82,32 @@ public:
 
     SSTWR_Responder(UWB_Common::Config cconfig){
         UWB_Common::config = cconfig;
+    }
+
+    // Record that `tag` transmitted in the slot containing mesh time `mesh_tx_time`.
+    // Kept inline and branch-light so it is safe to call in the RX path; call it
+    // after scheduling/sending the response so it never delays the ranging reply.
+    inline void recordTagSlot(uint8_t tag, uint64_t mesh_tx_time)
+    {
+        if (tag < 0xB1 || tag > 0xBF)
+            return;
+        uint32_t slot = (uint32_t)((mesh_tx_time % DynMac::superframe_duration_ticks) /
+                                   DynMac::slot_duration_ticks);
+        if (slot >= DynMac::n_slots)
+            return;
+        TagSlotInfo &info = tagSlots[slot];
+        info.tag = tag;
+        info.lastRX = mesh_tx_time;
+    }
+
+    inline uint8_t tagForSlot(uint8_t slot) const
+    {
+        return slot < DynMac::n_slots ? tagSlots[slot].tag : 0;
+    }
+
+    inline uint64_t lastUsedForSlot(uint8_t slot) const
+    {
+        return slot < DynMac::n_slots ? tagSlots[slot].lastRX : 0;
     }
 
 
@@ -356,6 +385,9 @@ public:
                         // Release the RX buffer before serial logging so the next poll isn't delayed.
                         releaseDbRxBuffer();
 
+                        // Response is already on the air; record tag/slot usage now.
+                        recordTagSlot(rxtagrangemsg->sender, rxtagrangemsg->synctime);
+
                         Serial.print("[RSP] to=0x");
                         Serial.print(rangerespmsg.receiver, HEX);
                         Serial.print(" delay=");
@@ -387,10 +419,13 @@ public:
                         Serial.print(" st=0x");
                         Serial.println(st_fail, HEX);
                         releaseDbRxBuffer();
+                        recordTagSlot(rxtagrangemsg->sender, rxtagrangemsg->synctime);
                         return;
                     }
                 }else{
-                    // Poll addressed to a different anchor; ignore quietly to keep logs readable.
+                    // Poll addressed to a different anchor; still record which tag
+                    // used this slot, but ignore it for ranging and keep logs quiet.
+                    recordTagSlot(rxtagrangemsg->sender, rxtagrangemsg->synctime);
                 }
             }else if (frame_len == sizeof(BeaconPacket) + DWT_FRAME_CRC_LEN){
                 dwt_readrxdata(rx_buffer, frame_len, 0);

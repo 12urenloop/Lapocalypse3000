@@ -82,14 +82,10 @@ public:
     TagSlotInfo tagSlots[DynMac::n_slots];
     uint64_t synctime;
     uint64_t superframe_seq;
+    uint64_t lastExpiryCheckSuperframe = UINT64_MAX;
     uint32_t nextslot;
     uint8_t lastAnchorIndex = 0; // last index in anchorinfos ranged to
     bool synced = false;         // stays RX-only until first valid anchor beacon is received
-    uint32_t lastSlotReportMs = 0;
-
-#ifndef SLOT_REPORT_INTERVAL_MS
-#define SLOT_REPORT_INTERVAL_MS 1000
-#endif
 
     enum RXState
     {
@@ -189,6 +185,14 @@ public:
         synctime = ts_sync_base + (uint64_t)systime;
         superframe_seq = synctime / DynMac::superframe_duration_ticks;
 
+        // Also run expiry once every n_anchors superframes, independent of beacons.
+        if (superframe_seq != lastExpiryCheckSuperframe)
+        {
+            lastExpiryCheckSuperframe = superframe_seq;
+            if (superframe_seq % DynMac::n_anchors == 0)
+                expireOldSlots(synctime);
+        }
+
         nextslot = (uint32_t)(synctime - (superframe_seq * DynMac::superframe_duration_ticks)) / DynMac::slot_duration_ticks + 1;
 
         if (synced && isMySlot(nextslot))
@@ -197,12 +201,6 @@ public:
         }
 
         beacon_listen();
-
-        if (millis() - lastSlotReportMs >= SLOT_REPORT_INTERVAL_MS)
-        {
-            lastSlotReportMs = millis();
-            printSlotUsage(ts_sync_base + dwt_readsystimestamphi32());
-        }
     }
 
     // One char per slot: 'X' = this tag's slot, '#' = recently used by another
@@ -220,7 +218,7 @@ public:
             else
             {
                 uint64_t last = tagSlots[slot].lastRX;
-                if (last != 0 && now >= last && now - last < DynMac::slot_used_window_ticks)
+                if (last != 0 && now >= last && now - last < DynMac::tag_slot_expiry_ticks)
                     c = '#';
             }
             usage[slot] = c;
@@ -233,6 +231,16 @@ public:
     bool isMySlot(uint32_t slot)
     {
         return ((mySlots[slot / 8] >> (slot % 8)) & 0x01) == 1;
+    }
+
+    // Clear tag-side slot entries older than tag_slot_expiry_superframes.
+    void expireOldSlots(uint64_t now)
+    {
+        for (uint8_t slot = 0; slot < DynMac::n_slots; slot++) {
+            uint64_t last = tagSlots[slot].lastRX;
+            if (last != 0 && (now < last || now - last >= DynMac::tag_slot_expiry_ticks))
+                tagSlots[slot].lastRX = 0;
+        }
     }
 
     // Merge a beacon's slot-usage bitmap into our table. Beacons carry no tag
@@ -372,7 +380,9 @@ public:
                 sync_meshtime(rxbeacon->synctime, rxsystime);
                 rx_synctime = ts_sync_base + rxsystime;
                 anchorinfos[rxbeacon->sender - 0xA1].lastRX = rx_synctime;
+                expireOldSlots(rx_synctime);
                 recordSlotBitmap(rxbeacon->slots_used, rx_synctime);
+                printSlotUsage(rx_synctime);
                 if (!synced)
                 {
                     synced = true;

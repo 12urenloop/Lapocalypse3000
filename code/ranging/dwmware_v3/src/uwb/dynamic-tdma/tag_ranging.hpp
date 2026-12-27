@@ -82,7 +82,6 @@ public:
     uint64_t superframe_seq;
     uint32_t nextslot;
     uint8_t lastAnchorIndex = 0; // last index in anchorinfos ranged to
-    bool db_buf1 = false;        // tracks active DW3000 double-buffer index (starts at buffer 0)
     bool synced = false;         // stays RX-only until first valid anchor beacon is received
 
     enum RXState
@@ -122,9 +121,7 @@ public:
         dwt_setrxaftertxdelay(POLL_TX_TO_RESP_RX_DLY_UUS);
         dwt_setrxtimeout(RESP_RX_TIMEOUT_UUS);
 
-        dwt_setdblrxbuffmode(DBL_BUF_STATE_EN, DBL_BUF_MODE_AUTO);
-        dwt_configciadiag(DW_CIA_DIAG_LOG_MIN | DW_CIA_DIAG_LOG_ALL);
-        db_buf1 = false;
+        setupDoubleBufferedRx();
 
         unsigned int rx_timeout = 7000;
         dwt_write32bitreg(RX_FWTO_ID, rx_timeout);
@@ -195,62 +192,9 @@ public:
         beacon_listen();
     }
 
-    bool is_rx_active()
-    {
-        uint32_t state = dwt_read32bitreg(SYS_STATE_LO_ID);
-
-        uint8_t rx_state = (state >> 8) & 0x0F;
-
-        return rx_state != 0x00;
-    }
-
     bool isMySlot(uint32_t slot)
     {
         return ((mySlots[slot / 8] >> (slot % 8)) & 0x01) == 1;
-    }
-
-    bool hasActiveRxFrame(uint8_t rxstatus) const
-    {
-        return (rxstatus & (RDB_STATUS_RXFCG0_BIT_MASK | RDB_STATUS_RXFCG1_BIT_MASK)) != 0;
-    }
-
-    void syncDbBufferToStatus(uint8_t rxstatus)
-    {
-        if (db_buf1 && (rxstatus & RDB_STATUS_RXFCG1_BIT_MASK))
-            return;
-        if (!db_buf1 && (rxstatus & RDB_STATUS_RXFCG0_BIT_MASK))
-            return;
-        if ((rxstatus & RDB_STATUS_RXFCG0_BIT_MASK) || (rxstatus & RDB_STATUS_RXFCG1_BIT_MASK))
-        {
-            dwt_signal_rx_buff_free();
-            db_buf1 = !db_buf1;
-        }
-    }
-
-    uint32_t readDbRxFrameLen() const
-    {
-        uint16_t finfo16 = db_buf1
-                               ? dwt_read16bitoffsetreg(INDIRECT_POINTER_B_ID, 0)
-                               : dwt_read16bitoffsetreg(BUF0_RX_FINFO, 0);
-        return finfo16 & RXFLEN_MASK;
-    }
-
-    void readDbRxTimestamps(uint32_t &lo32, uint32_t &hi32) const
-    {
-        uint8_t ts[RX_TIME_RX_STAMP_LEN];
-        dwt_readrxtimestamp(ts);
-        lo32 = (uint32_t)ts[0] | ((uint32_t)ts[1] << 8) | ((uint32_t)ts[2] << 16) | ((uint32_t)ts[3] << 24);
-        hi32 = (uint32_t)ts[1] | ((uint32_t)ts[2] << 8) | ((uint32_t)ts[3] << 16) | ((uint32_t)ts[4] << 24);
-    }
-
-    void releaseDbRxBuffer()
-    {
-        dwt_write8bitoffsetreg(
-            RDB_STATUS_ID,
-            0,
-            db_buf1 ? RDB_STATUS_CLEAR_BUFF1_EVENTS : RDB_STATUS_CLEAR_BUFF0_EVENTS);
-        dwt_signal_rx_buff_free();
-        db_buf1 = !db_buf1;
     }
 
     struct RangeSlot
@@ -266,6 +210,14 @@ public:
     void handleRx(uint8_t rxstatus)
     {
         syncDbBufferToStatus(rxstatus);
+        /* Wait for CIA to finish so RX_FINFO/RX_TIME for this buffer are valid. */
+        uint8_t cia_status = rxstatus;
+        if (!waitForRxCiaDone(cia_status)) {
+            Serial.println("[RX]  CIADONE timeout");
+            dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK);
+            releaseDbRxBuffer();
+            return;
+        }
         /* Clear good RX frame event in the DW IC status register. */
         dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK);
         uint32_t frame_len = readDbRxFrameLen();
@@ -287,6 +239,13 @@ public:
                 poll_tx_ts = dwt_readtxtimestamplo32();
                 uint32_t rxsystime;
                 readDbRxTimestamps(resp_rx_ts, rxsystime);
+                if (!isRxTimestampFresh(rxsystime, dwt_readsystimestamphi32()))
+                {
+                    Serial.println("[TSBAD] tag drop resp");
+                    RangeSlot::rxExpected = false;
+                    releaseDbRxBuffer();
+                    return;
+                }
 
                 /* Read carrier integrator value and calculate clock offset ratio. */
                 clockOffsetRatio = ((float)dwt_readclockoffset()) / (uint32_t)(1 << 26);
@@ -350,6 +309,12 @@ public:
 
             uint32_t rxlo32, rxsystime;
             readDbRxTimestamps(rxlo32, rxsystime);
+            if (!isRxTimestampFresh(rxsystime, dwt_readsystimestamphi32()))
+            {
+                Serial.println("[TSBAD] tag drop bcn");
+                releaseDbRxBuffer();
+                return;
+            }
             uint64_t rx_synctime = ts_sync_base + rxsystime;
 
             if (rxbeacon->sender >= 0xA1 && rxbeacon->sender < 0xA1 + DynMac::n_anchors)
@@ -405,13 +370,8 @@ public:
 
         dwt_forcetrxoff(); // turn off TX/RX
         // Drain any unread double-buffer frame from beacon_listen() before ranging so it isn't mistaken for a RangeResp
-        uint8_t pending_rx;
-        while (hasActiveRxFrame(pending_rx = dwt_read8bitoffsetreg(RDB_STATUS_ID, 0)))
-        {
-            syncDbBufferToStatus(pending_rx);
-            releaseDbRxBuffer();
-        }
-        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK | SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR); // reset status
+        drainDbRxBuffers();
+        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK | SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_HPDWARN_BIT_MASK | SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR); // reset status
 
         RangeSlot::txTime = (superframe_seq * DynMac::superframe_duration_ticks) + (nextslot * DynMac::slot_duration_ticks);
         if (RangeSlot::txTime <= synctime || RangeSlot::txTime - synctime < MS_TO_DWT_TIME / 2)
@@ -437,7 +397,7 @@ public:
 
         dwt_writetxdata(sizeof(RangeSlot::rangemsg), (uint8_t *)&RangeSlot::rangemsg, 0); /* Zero offset in TX buffer. */
         dwt_writetxfctrl(sizeof(RangeSlot::rangemsg) + DWT_FRAME_CRC_LEN, 0, 1);
-        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK);
+        dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_TXFRS_BIT_MASK | SYS_STATUS_HPDWARN_BIT_MASK);
         int ret = dwt_starttx(DWT_START_TX_DELAYED | DWT_RESPONSE_EXPECTED);
 
         if (ret != 0)

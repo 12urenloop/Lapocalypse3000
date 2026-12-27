@@ -177,7 +177,9 @@ class UWB_Common{
     // uint32_t last_systime = UINT32_MAX;
     // uint64_t ts_sync_base = 0; // mesh time sync offset to add to SYS_TS (lower 32 bits), supports around 8 years of runtime
     uint64_t ts_sync_base = (uint64_t)10000 * MS_TO_DWT_TIME; // mesh time sync offset to add to SYS_TS (lower 32 bits), supports around 8 years of runtime
-    
+    bool db_buf1 = false; // tracks active DW3000 double-buffer index (starts at buffer 0)
+    uint32_t db_mismatch_count = 0;
+
 
     void setup(){
          /* Configure SPI rate, DW3000 supports up to 38 MHz */
@@ -291,6 +293,107 @@ class UWB_Common{
                 Serial.print((uint32_t)((ts_sync_base + systs_at_rx) / MS_TO_DWT_TIME));
                 Serial.println("ms");
             }
+        }
+    }
+
+    void setupDoubleBufferedRx()
+    {
+        // DW3000 User Manual 8.2.15.4 (RXAUTR): double-buffered mode must be
+        // used with RXAUTR=0 (manual re-enable). AUTO/auto-reenable is not
+        // supported in DW3000 double-buffer mode and corrupts buffer pointers
+        // and diagnostic timestamps.
+        dwt_setdblrxbuffmode(DBL_BUF_STATE_EN, DBL_BUF_MODE_MAN);
+        // Minimal diagnostic set (RDB_DMODE=1) logs RX_FINFO/RX_TIME per buffer
+        // while keeping MINDIAG=1 so CIA finishes quickly. DW_CIA_DIAG_LOG_ALL
+        // would clear MINDIAG and delay CIADONE.
+        dwt_configciadiag(DW_CIA_DIAG_LOG_MIN);
+        db_buf1 = false;
+    }
+
+    bool waitForRxCiaDone(uint8_t &rxstatus, uint32_t timeout_us = 2000)
+    {
+        // RX_TIME/FINFO in the double-buffer diagnostic set are only valid
+        // once CIADONEx is set (User Manual 8.2.2.26). RXFR/RXFCG alone can be
+        // asserted before the CIA has finished updating SET_1/SET_2.
+        uint8_t mask = db_buf1 ? RDB_STATUS_CIADONE1_BIT_MASK : RDB_STATUS_CIADONE0_BIT_MASK;
+        uint32_t start = micros();
+        while (!(rxstatus & mask)) {
+            if ((uint32_t)(micros() - start) >= timeout_us)
+                return false;
+            rxstatus = dwt_read8bitoffsetreg(RDB_STATUS_ID, 0);
+        }
+        return true;
+    }
+
+    bool is_rx_active() const
+    {
+        uint32_t state = dwt_read32bitreg(SYS_STATE_LO_ID);
+        uint8_t rx_state = (state >> 8) & 0xFF;
+        uint8_t pmsc_state = (state >> 16) & 0xFF;
+        return rx_state != 0x00 || (pmsc_state >= 0x12 && pmsc_state <= 0x19);
+    }
+
+    bool isRxTimestampFresh(uint32_t hi32, uint32_t now_hi32) const
+    {
+        int32_t age = (int32_t)(now_hi32 - hi32);
+        // A poll/beacon is processed within a few hundred microseconds.
+        // 1,000,000 ticks (~4 ms) accepts normal latency while rejecting stale
+        // or corrupted diagnostic-set timestamps.
+        return age >= 0 && age < 1000000;
+    }
+
+    bool hasActiveRxFrame(uint8_t rxstatus) const
+    {
+        return (rxstatus & (RDB_STATUS_RXFCG0_BIT_MASK | RDB_STATUS_RXFCG1_BIT_MASK)) != 0;
+    }
+
+    void syncDbBufferToStatus(uint8_t rxstatus)
+    {
+        if (db_buf1 && (rxstatus & RDB_STATUS_RXFCG1_BIT_MASK))
+            return;
+        if (!db_buf1 && (rxstatus & RDB_STATUS_RXFCG0_BIT_MASK))
+            return;
+        if ((rxstatus & RDB_STATUS_RXFCG0_BIT_MASK) || (rxstatus & RDB_STATUS_RXFCG1_BIT_MASK))
+        {
+            db_mismatch_count++;
+            dwt_signal_rx_buff_free();
+            db_buf1 = !db_buf1;
+        }
+    }
+
+    uint32_t readDbRxFrameLen() const
+    {
+        uint16_t finfo16 = db_buf1
+                               ? dwt_read16bitoffsetreg(INDIRECT_POINTER_B_ID, 0)
+                               : dwt_read16bitoffsetreg(BUF0_RX_FINFO, 0);
+        return finfo16 & RXFLEN_MASK;
+    }
+
+    void readDbRxTimestamps(uint32_t &lo32, uint32_t &hi32) const
+    {
+        uint8_t ts[RX_TIME_RX_STAMP_LEN];
+        dwt_readrxtimestamp(ts);
+        lo32 = (uint32_t)ts[0] | ((uint32_t)ts[1] << 8) | ((uint32_t)ts[2] << 16) | ((uint32_t)ts[3] << 24);
+        hi32 = (uint32_t)ts[1] | ((uint32_t)ts[2] << 8) | ((uint32_t)ts[3] << 16) | ((uint32_t)ts[4] << 24);
+    }
+
+    void releaseDbRxBuffer()
+    {
+        dwt_write8bitoffsetreg(
+            RDB_STATUS_ID,
+            0,
+            db_buf1 ? RDB_STATUS_CLEAR_BUFF1_EVENTS : RDB_STATUS_CLEAR_BUFF0_EVENTS);
+        dwt_signal_rx_buff_free();
+        db_buf1 = !db_buf1;
+    }
+
+    void drainDbRxBuffers()
+    {
+        uint8_t pending_rx;
+        while (hasActiveRxFrame(pending_rx = dwt_read8bitoffsetreg(RDB_STATUS_ID, 0)))
+        {
+            syncDbBufferToStatus(pending_rx);
+            releaseDbRxBuffer();
         }
     }
 

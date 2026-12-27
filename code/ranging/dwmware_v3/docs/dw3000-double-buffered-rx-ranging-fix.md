@@ -53,3 +53,13 @@ Without this call, `BUF0_RX_TIME` and `BUF1_RX_TIME` remain stale, producing mul
    - Add a space between `(long)(distance * 100.0)` and `millis()`.
    - Multiply `clockOffsetRatio` by `1e6` (instead of `10e6`) when printing ppm.
    - Remove noisy `BLRX error` prints on non-error `SYS_STATUS` progress bits in `beacon_listen()`.
+
+---
+
+## Update (2026-12-27)
+
+The shared setup moved to `UWB_Common::setupDoubleBufferedRx()` and was later hardened:
+- Double-buffer mode uses `DBL_BUF_MODE_MAN` (`DBL_BUF_MODE_AUTO` is not supported with double-buffered RX per UM `RXAUTR`).
+- CIA diagnostics use `DW_CIA_DIAG_LOG_MIN` only (`MINDIAG=1`) so per-buffer `RX_FINFO`/`RX_TIME` are logged without delaying CIA completion.
+- Both roles wait for `RDB_STATUS_CIADONE[01]` via `waitForRxCiaDone()` before reading `RX_FINFO`/`RX_TIME`, and validate timestamp freshness.
+- Details and bench verification: [docs/sessions/2026-12-27/anchor-double-buffered-rx.md](sessions/2026-12-27/anchor-double-buffered-rx.md).

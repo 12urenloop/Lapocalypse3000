@@ -264,8 +264,9 @@ public:
             if (!is_rx_active())
             {
                 dwt_forcetrxoff();
+                drainDbRxBuffers();
                 dwt_write32bitreg(SYS_STATUS_ID, SYS_STATUS_RXFCG_BIT_MASK | SYS_STATUS_ALL_RX_TO | SYS_STATUS_ALL_RX_ERR);
-                dwt_setrxtimeout(9 * 1000);
+                dwt_setrxtimeout(0);
                 dwt_rxenable(DWT_START_RX_IMMEDIATE);
             }
 
@@ -276,8 +277,13 @@ public:
                 if ((iters & 0x0F) == 0)
                 {
                     status_reg = dwt_read32bitreg(SYS_STATUS_ID);
-                    if (status_reg & (SYS_STATUS_ALL_RX_ERR | SYS_STATUS_RXFTO_BIT_MASK))
+                    if (status_reg & SYS_STATUS_ALL_RX_ERR)
                         break;
+                }
+                /* Return periodically so send_beacon() can run; keep RX active (no timeout). */
+                if ((iters & 0xFF) == 0 && (millis() - startms) >= 5)
+                {
+                    return; //RX still active
                 }
                 if(iters % 1000 == 0 && millis() - startms >= 1000){
                     Serial.println("[RX]  spinlock timeout");
@@ -378,7 +384,7 @@ public:
                         {
                             if (millis() - tx_wait_ms > DynMac::slot_duration_ticks / MS_TO_DWT_TIME)
                             {
-                                Serial.print("[RSP] TXFRS timeout to=0x");
+                                Serial.print("[RSP] TXFRS timeout to=");
                                 Serial.print(rangerespmsg.receiver, HEX);
                                 Serial.print(" sys=0x");
                                 Serial.print(dwt_read32bitreg(SYS_STATUS_ID), HEX);
